@@ -10,6 +10,8 @@ from .checkout import (
     CheckOutSerializer,
 )
 
+from .employee import EmployeeListSerializer
+
 from .return_checkout import (
     CheckOutReturnSerializer,
 )
@@ -33,4 +35,5 @@ __all__ = [
     "EmployeeCheckOutSerializer",
     "EmployeeCheckOutHistorySerializer",
     "OverdueCheckOutSerializer",
+    "EmployeeListSerializer",    
 ]

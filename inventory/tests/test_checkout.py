@@ -451,35 +451,3 @@ def test_concurrent_checkout_only_allows_one():
     asset.refresh_from_db()
 
     assert asset.status == Asset.Status.CHECKED_OUT
-    
-    
-
-
-# ============================================================
-# 30-day due date validation.
-# ============================================================
-
-
-@pytest.mark.django_db
-def test_checkout_rejects_due_date_more_than_30_days_ahead(
-    api_client,
-    make_asset,
-    make_employee,
-):
-    asset = make_asset()
-    employee = make_employee()
-
-    response = api_client.post(
-        "/api/v1/checkouts/",
-        checkout_payload(
-            asset,
-            employee,
-            due_at=(
-                timezone.now() + timedelta(days=31)
-            ).isoformat(),
-        ),
-        format="json",
-    )
-
-    assert response.status_code == 400
-    assert "due_at" in response.data

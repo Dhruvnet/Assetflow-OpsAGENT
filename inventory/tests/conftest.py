@@ -8,7 +8,7 @@ def api_client(db):
     """
     An APIClient authenticated as a Django user via JWT.
 
-    Every protected endpoint requires a Bearer token (Batch 21 / A3).
+    Every protected endpoint requires a Bearer token
     Centralising this here means every test module gets an authenticated
     client for free, instead of each file defining its own unauthenticated
     APIClient() and silently getting 401s.

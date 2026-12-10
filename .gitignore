@@ -1,4 +1,4 @@
-__pycache__/
+﻿__pycache__/
 *.py[cod]
 *.egg-info/
 .env
@@ -17,3 +17,10 @@ celerybeat-schedule.dir
 celerybeat.pid
 plan.md
 batches.md
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+celerybeat-schedule*
+assetflow_dump.txt
+.env

@@ -7,6 +7,7 @@ from .reporting import (
     OverdueCheckOutReportView,
 )
 from .health import HealthCheckView
+from .employee import EmployeeListView
 
 __all__ = [
     "AssetDetailView",
@@ -17,4 +18,5 @@ __all__ = [
     "OverdueCheckOutReportView",
     "EmployeeCheckOutHistoryView",
     "HealthCheckView",
+    "EmployeeListView",
 ]

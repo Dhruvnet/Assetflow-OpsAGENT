@@ -14,7 +14,7 @@ from inventory.serializers import (
 class AssetFilter(django_filters.FilterSet):
     class Meta:
         model = Asset
-        fields = ["status", "category"]
+        fields = ["status", "category", "asset_tag"]
 
 
 class AssetListCreateView(generics.ListCreateAPIView):

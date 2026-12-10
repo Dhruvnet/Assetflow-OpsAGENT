@@ -37,8 +37,8 @@ class Asset(models.Model):
 class Employee(models.Model):
     """The person who physically holds a checked-out asset.
 
-    Deliberately not linked to Django's auth ``User`` model — employees
-    are a business record, not API principals. See design doc §2.
+    A business record, not an API principal. Linking to an auth
+    ``User`` for role scoping is added in batch B7.
     """
 
     employee_code = models.CharField(max_length=16, unique=True, db_index=True)
