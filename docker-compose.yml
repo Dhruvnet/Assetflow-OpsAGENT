@@ -1,0 +1,94 @@
+
+name: opsagent
+
+services:
+  opsagent-db:
+    image: postgres:16-alpine
+    container_name: opsagent-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - opsagent_postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  opsagent-redis:
+    image: redis:7-alpine
+    container_name: opsagent-redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+
+  opsagent-web:
+    build: .
+    image: opsagent:latest
+    container_name: opsagent-web
+    restart: unless-stopped
+    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000
+    volumes:
+      - .:/app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: opsagent-db
+      POSTGRES_PORT: "5432"
+      CELERY_BROKER_URL: redis://opsagent-redis:6379/0
+      CELERY_RESULT_BACKEND: redis://opsagent-redis:6379/0
+    depends_on:
+      opsagent-db:
+        condition: service_healthy
+      opsagent-redis:
+        condition: service_started
+
+  opsagent-worker:
+    image: opsagent:latest
+    container_name: opsagent-worker
+    restart: unless-stopped
+    command: celery -A config worker -l info
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: opsagent-db
+      POSTGRES_PORT: "5432"
+      CELERY_BROKER_URL: redis://opsagent-redis:6379/0
+      CELERY_RESULT_BACKEND: redis://opsagent-redis:6379/0
+    depends_on:
+      opsagent-db:
+        condition: service_healthy
+      opsagent-redis:
+        condition: service_started
+
+  opsagent-beat:
+    image: opsagent:latest
+    container_name: opsagent-beat
+    restart: unless-stopped
+    command: celery -A config beat -l info
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: opsagent-db
+      POSTGRES_PORT: "5432"
+      CELERY_BROKER_URL: redis://opsagent-redis:6379/0
+      CELERY_RESULT_BACKEND: redis://opsagent-redis:6379/0
+    depends_on:
+      opsagent-db:
+        condition: service_healthy
+      opsagent-redis:
+        condition: service_started
+
+volumes:
+  opsagent_postgres_data:
