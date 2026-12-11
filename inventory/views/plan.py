@@ -2,8 +2,9 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from inventory.models import OperationPlan
 from inventory.serializers import PlanCreateSerializer
-from inventory.services.plan import propose_plan
+from inventory.services.plan import execute_plan, propose_plan
 
 
 class OperationPlanCreateView(APIView):
@@ -30,4 +31,28 @@ class OperationPlanCreateView(APIView):
                 "results": plan.dry_run,
             },
             status=status.HTTP_201_CREATED,
+        )
+    
+    
+class OperationPlanExecuteView(APIView):
+    """
+    POST /api/v1/plans/{plan_id}/execute/
+
+    200 if every op applied; 409 if any op failed (then nothing applied).
+    """
+
+    def post(self, request, plan_id):
+        plan = execute_plan(user=request.user, plan_id=plan_id)
+
+        return Response(
+            {
+                "plan_id": str(plan.id),
+                "status": plan.status,
+                "results": plan.result,
+            },
+            status=(
+                status.HTTP_200_OK
+                if plan.status == OperationPlan.Status.EXECUTED
+                else status.HTTP_409_CONFLICT
+            ),
         )

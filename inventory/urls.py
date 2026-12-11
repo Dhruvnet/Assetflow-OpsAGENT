@@ -11,6 +11,7 @@ from inventory.views import (
     HealthCheckView,
     OverdueCheckOutReportView,
     OperationPlanCreateView,
+    OperationPlanExecuteView,
 )
 
 urlpatterns = [
@@ -24,4 +25,5 @@ urlpatterns = [
     path("employees/<str:employee_code>/checkouts/", EmployeeCheckOutHistoryView.as_view(), name="employee-checkout-history"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
     path("plans/", OperationPlanCreateView.as_view(), name="plan-create"),
+    path("plans/<uuid:plan_id>/execute/", OperationPlanExecuteView.as_view(), name="plan-execute"),
 ]

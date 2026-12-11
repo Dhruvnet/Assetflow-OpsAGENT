@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from inventory.exceptions import Conflict
-from inventory.models import Asset, CheckOut, OperationPlan
+from inventory.models import Asset, CheckOut, Employee, OperationPlan
 from inventory.serializers import CheckOutCreateSerializer, PlanReturnOpSerializer
 from inventory.services.checkout import create_checkout
 from inventory.services.return_checkout import return_checkout
@@ -86,3 +86,63 @@ def propose_plan(*, user, operations):
         dry_run=results,
         expires_at=timezone.now() + PLAN_TTL,
     )
+    
+
+def _lock_rows(operations):
+    """Lock every row the plan touches in one global order: assets, then employees."""
+    tags = {op["asset_tag"] for op in operations}
+    codes = {op["employee_code"] for op in operations if op["op"] == "checkout"}
+    list(Asset.objects.select_for_update().filter(asset_tag__in=tags).order_by("asset_tag"))
+    list(
+        Employee.objects.select_for_update()
+        .filter(employee_code__in=codes)
+        .order_by("employee_code")
+    )
+
+
+def execute_plan(*, user, plan_id):
+    """Run a proposed plan atomically. Safe to call twice with the same id."""
+    with transaction.atomic():
+        plan = (
+            OperationPlan.objects.select_for_update()
+            .filter(pk=plan_id, creator=user)
+            .first()
+        )
+        if plan is None:
+            raise NotFound({"detail": "Plan does not exist."})
+        if plan.status in (OperationPlan.Status.EXECUTED, OperationPlan.Status.FAILED):
+            return plan  # finished earlier: replay the stored result
+        if plan.status != OperationPlan.Status.PROPOSED:
+            raise Conflict({"detail": "Plan failed its dry-run and cannot execute."})
+        if timezone.now() >= plan.expires_at:
+            raise Conflict({"detail": "Plan has expired. Propose it again."})
+
+        _lock_rows(plan.operations)
+        results = []
+        try:
+            with transaction.atomic():
+                for raw in plan.operations:
+                    apply_operation(raw["op"], validate_operation(raw))
+                    results.append({"index": len(results), "status": "ok"})
+        except APIException as exc:
+            failed_at = len(results)
+            results = [{"index": i, "status": "rolled_back"} for i in range(failed_at)]
+            results.append(
+                {
+                    "index": failed_at,
+                    "status": ERROR_KINDS.get(exc.status_code, "invalid"),
+                    "detail": exc.detail,
+                }
+            )
+            results += [
+                {"index": i, "status": "skipped"}
+                for i in range(failed_at + 1, len(plan.operations))
+            ]
+            plan.status = OperationPlan.Status.FAILED
+        else:
+            plan.status = OperationPlan.Status.EXECUTED
+
+        plan.result = results
+        plan.save(update_fields=["status", "result"])
+
+    return plan
