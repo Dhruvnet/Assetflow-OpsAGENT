@@ -1,11 +1,10 @@
 from datetime import timedelta
 
-from django.apps import apps
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from inventory.models import Asset, CheckOut, Employee, OverdueNotice
+from inventory.models import Asset, CheckOut, Employee, OperationPlan, OverdueNotice
 
 # (code, full_name, is_active)
 EMPLOYEES = [
@@ -112,11 +111,7 @@ class Command(BaseCommand):
         )
 
     def _wipe(self):
-        # FKs are PROTECT, so delete children first.
-        try:
-            apps.get_model("inventory", "OperationPlan").objects.all().delete()
-        except LookupError:
-            pass  # model arrives in B5
+        OperationPlan.objects.all().delete()
         OverdueNotice.objects.all().delete()
         CheckOut.objects.all().delete()
         Asset.objects.all().delete()

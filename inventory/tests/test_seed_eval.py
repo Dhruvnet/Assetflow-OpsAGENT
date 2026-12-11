@@ -1,8 +1,8 @@
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-
-from inventory.models import Asset, CheckOut, Employee
+from django.utils import timezone
+from inventory.models import Asset, CheckOut, Employee, OperationPlan
 
 
 def snapshot():
@@ -74,3 +74,19 @@ def test_reset_keeps_auth_users(django_user_model):
     call_command("seed_eval_data", "--reset")
 
     assert django_user_model.objects.filter(username="keepme").exists()
+
+@pytest.mark.django_db
+def test_reset_clears_plans(django_user_model):
+    call_command("seed_eval_data", "--reset")
+    user = django_user_model.objects.create_user(username="planner", password="x")
+    OperationPlan.objects.create(
+        creator=user,
+        status=OperationPlan.Status.PROPOSED,
+        operations=[],
+        dry_run=[],
+        expires_at=timezone.now(),
+    )
+
+    call_command("seed_eval_data", "--reset")
+
+    assert not OperationPlan.objects.exists()
