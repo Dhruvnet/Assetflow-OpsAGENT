@@ -49,6 +49,14 @@ class Employee(models.Model):
     email = models.EmailField(unique=True)
     is_active = models.BooleanField(default=True)
 
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="employee",
+    )
+    
     class Meta:
         ordering = ["employee_code"]
 
@@ -126,10 +134,10 @@ class OverdueNotice(models.Model):
 
 
 class OperationPlan(models.Model):
-    """A dry-run-checked batch of operations awaiting approval.
+    """The person who physically holds a checked-out asset.
 
-    Only PROPOSED, unexpired plans may execute (B6). REJECTED means the
-    dry-run failed, so the plan can never execute.
+    ``user`` links the record to a login. A linked non-staff user gets
+    the employee role: read-only, scoped to their own records.
     """
 
     class Status(models.TextChoices):

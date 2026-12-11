@@ -11,12 +11,14 @@ from inventory.services.reporting import (
     get_employee_summary,
     get_overdue_checkouts,
 )
-
+from inventory.permissions import IsStaffOrSelf
 
 class EmployeeSummaryView(APIView):
     """
     GET /api/v1/employees/{employee_code}/summary/
     """
+
+    permission_classes = [IsStaffOrSelf]
 
     def get(self, request, employee_code):
         summary = get_employee_summary(
@@ -31,6 +33,7 @@ class EmployeeSummaryView(APIView):
 
 
 class OverdueCheckOutReportView(APIView):
+    permission_classes = [IsStaffOrSelf]
     """
     GET /api/v1/reports/overdue/
     """
@@ -47,6 +50,7 @@ class OverdueCheckOutReportView(APIView):
     
     
 class EmployeeCheckOutHistoryView(APIView):
+    permission_classes = [IsStaffOrSelf]
     """
     GET /api/v1/employees/{employee_code}/checkouts/
 

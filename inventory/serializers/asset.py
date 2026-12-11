@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from inventory.models import Asset, CheckOut
-
+from inventory.permissions import linked_employee
 
 class CurrentHolderSerializer(serializers.Serializer):
     """Read-only representation of the employee currently holding an asset."""
@@ -72,4 +72,7 @@ class AssetDetailSerializer(serializers.ModelSerializer):
         )
         if open_checkout is None:
             return None
+        user = self.context["request"].user
+        if not user.is_staff and linked_employee(user) != open_checkout.employee:
+            return None  # employees never see who else holds an asset
         return CurrentHolderSerializer(open_checkout.employee).data

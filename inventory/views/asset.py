@@ -4,6 +4,7 @@ from rest_framework.response import Response
 
 from inventory.models import Asset
 from inventory.pagination import StandardPagination
+from inventory.permissions import IsStaffOrEmployeeReadOnly
 from inventory.serializers import (
     AssetCreateSerializer,
     AssetDetailSerializer,
@@ -24,6 +25,7 @@ class AssetListCreateView(generics.ListCreateAPIView):
     """
 
     queryset = Asset.objects.all()
+    permission_classes = [IsStaffOrEmployeeReadOnly]
     pagination_class = StandardPagination
     filter_backends = [
         django_filters.rest_framework.DjangoFilterBackend,
@@ -54,4 +56,5 @@ class AssetDetailView(generics.RetrieveAPIView):
     """
 
     queryset = Asset.objects.all()
+    permission_classes = [IsStaffOrEmployeeReadOnly]
     serializer_class = AssetDetailSerializer

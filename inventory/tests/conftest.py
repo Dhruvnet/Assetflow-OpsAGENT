@@ -13,7 +13,9 @@ def api_client(db):
     client for free, instead of each file defining its own unauthenticated
     APIClient() and silently getting 401s.
     """
-    user = User.objects.create_user(username="testuser", password="testpass123")
+    user = User.objects.create_user(
+        username="testuser", password="testpass123", is_staff=True
+    )
     client = APIClient()
     client.force_authenticate(user=user)
     return client

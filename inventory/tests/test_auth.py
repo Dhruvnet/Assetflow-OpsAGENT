@@ -10,7 +10,7 @@ def api_client():
 
 @pytest.fixture
 def user(db):
-    return User.objects.create_user(username="testuser", password="testpass123")
+    return User.objects.create_user(username="testuser", password="testpass123", is_staff=True)
 
 
 @pytest.mark.django_db
