@@ -10,6 +10,7 @@ from inventory.views import (
     EmployeeSummaryView,
     HealthCheckView,
     OverdueCheckOutReportView,
+    OperationPlanCreateView,
 )
 
 urlpatterns = [
@@ -22,4 +23,5 @@ urlpatterns = [
     path("reports/overdue/", OverdueCheckOutReportView.as_view(), name="overdue-report"),
     path("employees/<str:employee_code>/checkouts/", EmployeeCheckOutHistoryView.as_view(), name="employee-checkout-history"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("plans/", OperationPlanCreateView.as_view(), name="plan-create"),
 ]

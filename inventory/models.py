@@ -1,3 +1,6 @@
+import uuid
+
+from django.conf import settings
 from django.db import models
 
 
@@ -120,3 +123,37 @@ class OverdueNotice(models.Model):
 
     def __str__(self):
         return f"Notice for checkout {self.checkout_id} on {self.notice_date}"
+
+
+class OperationPlan(models.Model):
+    """A dry-run-checked batch of operations awaiting approval.
+
+    Only PROPOSED, unexpired plans may execute (B6). REJECTED means the
+    dry-run failed, so the plan can never execute.
+    """
+
+    class Status(models.TextChoices):
+        PROPOSED = "PROPOSED", "Proposed"
+        REJECTED = "REJECTED", "Rejected"
+        EXECUTED = "EXECUTED", "Executed"
+        FAILED = "FAILED", "Failed"
+
+    # UUID so plan ids cannot be guessed or enumerated.
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    creator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="operation_plans",
+    )
+    operations = models.JSONField()
+    status = models.CharField(max_length=16, choices=Status.choices)
+    dry_run = models.JSONField()
+    result = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Plan {self.id} ({self.status})"

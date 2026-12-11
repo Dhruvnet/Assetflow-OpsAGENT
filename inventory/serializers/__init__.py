@@ -22,6 +22,7 @@ from .reporting import (
     EmployeeSummarySerializer,
     OverdueCheckOutSerializer,
 )
+from .plan import PlanCreateSerializer, PlanReturnOpSerializer
 
 __all__ = [
     "AssetCreateSerializer",
@@ -36,4 +37,6 @@ __all__ = [
     "EmployeeCheckOutHistorySerializer",
     "OverdueCheckOutSerializer",
     "EmployeeListSerializer",    
+    "PlanCreateSerializer",
+    "PlanReturnOpSerializer",
 ]

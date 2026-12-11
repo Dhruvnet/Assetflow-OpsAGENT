@@ -8,6 +8,7 @@ from .reporting import (
 )
 from .health import HealthCheckView
 from .employee import EmployeeListView
+from .plan import OperationPlanCreateView
 
 __all__ = [
     "AssetDetailView",
@@ -19,4 +20,5 @@ __all__ = [
     "EmployeeCheckOutHistoryView",
     "HealthCheckView",
     "EmployeeListView",
+    "OperationPlanCreateView",
 ]
