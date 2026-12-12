@@ -1,0 +1,249 @@
+import json
+
+import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
+from pydantic import Field
+
+from ops_agent.agent.graph import as_dict, build_graph
+
+pytestmark = pytest.mark.anyio
+
+NAMES = {"EMP001": "Riya Sharma", "EMP006": "Priya Nair"}
+ASSETS = {"CAM-003": "Sony FX3", "CAM-001": "Sony A7 III", "LAP-004": "MacBook Air 13"}
+
+
+class ScriptedLLM(BaseChatModel):
+    """Replies from a list, in order. An Exception in the list is raised instead."""
+
+    replies: list = Field(default_factory=list)
+    seen: list = Field(default_factory=list)
+
+    @property
+    def _llm_type(self):
+        return "scripted"
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.seen.append(list(messages))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+def call(name, args, id="c1"):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": id}])
+
+
+def blocks(data):
+    """Shape of what the MCP adapter returns."""
+    return [{"type": "text", "text": json.dumps(data)}]
+
+
+class World:
+    """Fake MCP tools plus a record of everything that happened."""
+
+    def __init__(self):
+        self.calls, self.executed, self.plans = [], [], 0
+
+    def tools(self):
+        world = self
+
+        @tool
+        async def resolve(employees: list[str], assets: list[str]) -> list:
+            """resolve"""
+            world.calls.append("resolve")
+            return blocks({
+                "ok": True,
+                "employees": {c: [{"employee_code": c, "full_name": NAMES[c]}] for c in employees if c in NAMES},
+                "assets": {t: [{"asset_tag": t, "name": ASSETS[t]}] for t in assets if t in ASSETS},
+            })
+
+        @tool
+        async def overdue_report() -> list:
+            """overdue"""
+            world.calls.append("overdue_report")
+            return blocks({"ok": True, "total": 1, "overdue": [{"asset_tag": "CAM-003"}]})
+
+        @tool
+        async def search_assets(query: str) -> list:
+            """search"""
+            world.calls.append("search_assets")
+            return blocks({"ok": True, "total": 0, "assets": []})
+
+        @tool
+        async def propose_plan(operations: list[dict]) -> list:
+            """propose"""
+            world.calls.append("propose_plan")
+            world.plans += 1
+            bad = any(o["asset_tag"] == "BAD" for o in operations)
+            return blocks({
+                "ok": True, "plan_id": f"p{world.plans}", "expires_at": "soon",
+                "status": "REJECTED" if bad else "PROPOSED",
+                "results": [{"index": i, "status": "conflict" if bad else "ok"} for i in range(len(operations))],
+            })
+
+        @tool
+        async def execute_plan(plan_id: str) -> list:
+            """execute"""
+            world.calls.append("execute_plan")
+            world.executed.append(plan_id)
+            return blocks({"ok": True, "plan_id": plan_id, "status": "EXECUTED", "results": []})
+
+        return [resolve, overdue_report, search_assets, propose_plan, execute_plan]
+
+
+HANDOVER = [
+    {"op": "return", "asset_tag": "CAM-003", "condition_note": "cracked lens", "needs_maintenance": True},
+    {"op": "checkout", "asset_tag": "CAM-001", "employee_code": "EMP001", "due_at": "2026-12-18T18:00:00"},
+    {"op": "checkout", "asset_tag": "LAP-004", "employee_code": "EMP006", "due_at": "2026-12-18T18:00:00"},
+]
+THREAD = {"configurable": {"thread_id": "t"}}
+
+
+def start(replies, **options):
+    world, llm = World(), ScriptedLLM(replies=replies)
+    graph = build_graph(llm, world.tools(), MemorySaver(), **options)
+    return world, llm, graph
+
+
+def first_turn(text="go"):
+    return {"messages": [SystemMessage("sys"), HumanMessage(text)], "steps": 0, "pending": None}
+
+
+async def test_three_op_handover_runs_only_after_approval():
+    world, llm, graph = start([
+        call("resolve", {"employees": ["EMP001", "EMP006"], "assets": ["CAM-003"]}),
+        call("propose_plan", {"operations": HANDOVER}, "c2"),
+    ])
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert world.executed == []
+    shown = result["__interrupt__"][0].value
+    assert shown["plan_id"] == "p1"
+    assert "CHECK OUT CAM-001 (Sony A7 III) to EMP001 (Riya Sharma)" in shown["lines"][1]
+    assert "RETURN CAM-003 (Sony FX3) -> MAINTENANCE: cracked lens" == shown["lines"][0]
+
+    result = await graph.ainvoke(Command(resume="yes"), THREAD)
+
+    assert world.executed == ["p1"]
+    assert result["messages"][-1].content.startswith("Done.")
+
+
+async def test_no_changes_nothing():
+    world, _, graph = start([call("propose_plan", {"operations": HANDOVER})])
+    await graph.ainvoke(first_turn(), THREAD)
+
+    result = await graph.ainvoke(Command(resume="no"), THREAD)
+
+    assert world.executed == [] and "execute_plan" not in world.calls
+    assert result["messages"][-1].content == "Cancelled. Nothing was changed."
+
+
+async def test_feedback_discards_plan_and_model_proposes_again():
+    world, llm, graph = start([
+        call("propose_plan", {"operations": HANDOVER[:1]}),
+        call("propose_plan", {"operations": HANDOVER[1:2]}, "c2"),
+    ])
+    await graph.ainvoke(first_turn(), THREAD)
+
+    result = await graph.ainvoke(Command(resume="make it Monday instead"), THREAD)
+
+    assert "Monday" in llm.seen[-1][-1].content  # the model saw the feedback
+    assert result["__interrupt__"][0].value["plan_id"] == "p2"
+    await graph.ainvoke(Command(resume="yes"), THREAD)
+    assert world.executed == ["p2"]  # p1 never ran
+
+
+async def test_rejected_plan_is_explained_and_never_executed():
+    world, _, graph = start([
+        call("propose_plan", {"operations": [{"op": "return", "asset_tag": "BAD"}]}),
+        AIMessage("That asset is not checked out."),
+    ])
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert "__interrupt__" not in result
+    assert world.executed == []
+    assert result["messages"][-1].content == "That asset is not checked out."
+
+
+async def test_model_cannot_call_execute_plan():
+    world, _, graph = start([call("execute_plan", {"plan_id": "p9"}), AIMessage("ok")])
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert world.executed == [] and "execute_plan" not in world.calls
+    assert "unknown_tool" in result["messages"][-2].content
+
+
+async def test_identical_call_in_one_turn_is_blocked():
+    world, _, graph = start([
+        call("overdue_report", {}), call("overdue_report", {}, "c2"), AIMessage("done"),
+    ])
+
+    await graph.ainvoke(first_turn(), THREAD)
+
+    assert world.calls.count("overdue_report") == 1
+
+
+async def test_step_limit_stops_the_loop():
+    world, _, graph = start(
+        [call("search_assets", {"query": q}, q) for q in "abc"], max_steps=2
+    )
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert world.calls.count("search_assets") == 2
+    assert "step limit" in result["messages"][-1].content
+
+
+async def test_malformed_call_gets_one_repair_attempt():
+    world, llm, graph = start([
+        Exception("Error code: 400 - tool_use_failed"),
+        AIMessage("Here you go."),
+    ])
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert result["messages"][-1].content == "Here you go."
+    assert "malformed" in llm.seen[1][-1].content
+
+
+async def test_two_malformed_calls_give_up():
+    _, _, graph = start([Exception("tool_use_failed"), Exception("tool_use_failed")])
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert "could not form a valid tool call" in result["messages"][-1].content
+
+
+async def test_other_model_errors_are_not_swallowed():
+    _, _, graph = start([Exception("rate limited")])
+
+    with pytest.raises(Exception, match="rate limited"):
+        await graph.ainvoke(first_turn(), THREAD)
+
+
+async def test_auto_approve_executes_without_asking():
+    world, _, graph = start([call("propose_plan", {"operations": HANDOVER})], auto_approve=True)
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert "__interrupt__" not in result
+    assert world.executed == ["p1"]
+
+
+def test_as_dict_reads_adapter_blocks_plain_text_and_errors():
+    assert as_dict(blocks({"ok": True})) == {"ok": True}
+    assert as_dict('{"ok": true}') == {"ok": True}
+    bad = as_dict([{"type": "text", "text": "Error executing tool propose_plan: boom"}])
+    assert bad["error"] == "tool_error" and "boom" in bad["detail"]

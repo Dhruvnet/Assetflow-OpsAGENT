@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import yaml
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,3 +19,8 @@ class Env(BaseSettings):
     assetflow_employee_code: str = ""
     groq_api_key: str = ""
     ollama_host: str = "http://localhost:11434"
+
+
+
+def load_agent_config(path=None):
+    return yaml.safe_load(Path(path or ROOT / "config" / "agent.yaml").read_text())

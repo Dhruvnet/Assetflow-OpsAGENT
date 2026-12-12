@@ -1,0 +1,233 @@
+import json
+import logging
+
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.graph import END, StateGraph
+from langgraph.types import interrupt
+
+from ops_agent.agent.state import AgentState
+
+log = logging.getLogger(__name__)
+
+HIDDEN_TOOL = "execute_plan"  # only this graph calls it, and only after approval
+APPROVE = {"yes", "y", "approve"}
+REJECT = {"no", "n", "cancel"}
+LIMIT_REPLY = "I could not finish this within the step limit. Please rephrase or split the request."
+GIVE_UP_REPLY = "I could not form a valid tool call for that. Please rephrase the request."
+BAD_CALL_NOTE = "Your last tool call was malformed. Call the tool again with arguments that match its schema."
+
+
+def tool_text(content):
+    """MCP adapter tools return a list of content blocks; the servers put JSON in the text."""
+    if isinstance(content, list):
+        return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    return str(content)
+
+
+def as_dict(content):
+    text = tool_text(content)
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data
+    return {"ok": False, "error": "tool_error", "detail": text[:500]}
+
+
+def _error_text(error, detail):
+    return json.dumps({"ok": False, "error": error, "detail": detail})
+
+
+def _call_key(name, args):
+    return (name, json.dumps(args, sort_keys=True))
+
+
+def _earlier_calls(messages):
+    """Keys of every tool call already made since the user's last message."""
+    seen = set()
+    for message in reversed(messages[:-1]):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage):
+            seen |= {_call_key(c["name"], c["args"]) for c in message.tool_calls}
+    return seen
+
+CODE_KEYS = {"asset_tag", "employee_code"}
+
+
+def _codes_in(args):
+    if isinstance(args, dict):
+        for key, value in args.items():
+            if key in CODE_KEYS and isinstance(value, str):
+                yield value
+            else:
+                yield from _codes_in(value)
+    elif isinstance(args, list):
+        for value in args:
+            yield from _codes_in(value)
+
+
+def _unknown_codes(args, messages):
+    """Codes in args that never appeared in a user message or tool result."""
+    seen_text = " ".join(
+        tool_text(m.content) for m in messages if isinstance(m, (HumanMessage, ToolMessage))
+    ).upper()
+    return [c for c in _codes_in(args) if c.upper() not in seen_text]
+
+async def _call_model(model, messages, tool_names=()):
+    """One model call, with a single repair attempt for a malformed tool call."""
+    note = BAD_CALL_NOTE
+    for attempt in (1, 2):
+        convo = messages if attempt == 1 else [*messages, HumanMessage(note)]
+        try:
+            reply = await model.ainvoke(convo)
+        except Exception as exc:
+            if "tool_use_failed" not in str(exc):  # Groq's code for a malformed call
+                raise
+            log.warning("attempt %d tool_use_failed: %s", attempt, str(exc)[:1500])
+            note = (
+                f"{BAD_CALL_NOTE} Valid tool names, exact spelling: {', '.join(tool_names)}. "
+                f"Provider error: {str(exc)[:500]}"
+            )
+            continue
+        if reply.tool_calls or not reply.invalid_tool_calls:
+            return reply
+        log.warning(
+            "attempt %d invalid_tool_calls: %s | content: %r",
+            attempt, reply.invalid_tool_calls, str(reply.content)[:500],
+        )
+        note = f"{BAD_CALL_NOTE} Errors: {reply.invalid_tool_calls}"
+    return AIMessage(GIVE_UP_REPLY)
+
+
+async def _describe(resolve_tool, operations):
+    """One readable line per operation, with names so the human can catch a wrong match."""
+    employees, assets = {}, {}
+    if resolve_tool is not None:
+        try:
+            found = as_dict(
+                await resolve_tool.ainvoke(
+                    {
+                        "employees": sorted({o["employee_code"] for o in operations if o["op"] == "checkout"}),
+                        "assets": sorted({o["asset_tag"] for o in operations}),
+                    }
+                )
+            )
+            if found.get("ok"):
+                employees = {m["employee_code"]: m["full_name"] for ms in found["employees"].values() for m in ms}
+                assets = {m["asset_tag"]: m["name"] for ms in found["assets"].values() for m in ms}
+        except Exception:
+            log.exception("could not look up names for the approval prompt")
+
+    def label(code, names):
+        return f"{code} ({names[code]})" if code in names else code
+
+    lines = []
+    for op in operations:
+        asset = label(op["asset_tag"], assets)
+        if op["op"] == "checkout":
+            lines.append(f"CHECK OUT {asset} to {label(op['employee_code'], employees)}, due {op['due_at']}")
+        else:
+            maintenance = " -> MAINTENANCE" if op.get("needs_maintenance") else ""
+            note = f": {op['condition_note']}" if op.get("condition_note") else ""
+            lines.append(f"RETURN {asset}{maintenance}{note}")
+    return lines
+
+
+def _failure_reason(result):
+    detail = result.get("detail", result)
+    for item in detail.get("results", []) if isinstance(detail, dict) else []:
+        if item["status"] not in ("rolled_back", "skipped"):
+            return f"operation {item['index'] + 1} {item['status']}: {item.get('detail')}"
+    return json.dumps(detail, default=str)[:400]
+
+
+def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
+    visible = {t.name: t for t in tools}
+    executor = visible.pop(HIDDEN_TOOL, None)
+    model = llm.bind_tools(list(visible.values()))
+
+    async def agent_node(state):
+        steps = state.get("steps", 0)
+        if steps >= max_steps:
+            return {"messages": [AIMessage(LIMIT_REPLY)]}
+        reply = await _call_model(model, state["messages"], list(visible))
+        return {"messages": [reply], "steps": steps + 1}
+
+    async def tools_node(state):
+        seen = _earlier_calls(state["messages"])
+        results, pending = [], None
+        for call in state["messages"][-1].tool_calls:
+            name, key = call["name"], _call_key(call["name"], call["args"])
+            if name not in visible:
+                text = _error_text("unknown_tool", f"No tool named {name}.")
+            elif key in seen:
+                text = _error_text("repeated_call", "Identical call already made this turn. Use its earlier result.")
+            elif name != "resolve" and (bad := _unknown_codes(call["args"], state["messages"])):
+                text = _error_text(
+                    "unknown_code",
+                    f"{bad} never appeared in this conversation. Call resolve with the person or asset "
+                    "name and use only the codes it returns. Never guess codes.",
+                )
+            elif name == "propose_plan" and pending:
+                text = _error_text("one_plan_at_a_time", "A plan is already waiting for approval.")
+            else:
+                try:
+                    text = tool_text(await visible[name].ainvoke(call["args"]))
+                except Exception as exc:
+                    log.exception("tool %s failed", name)
+                    text = _error_text("tool_failed", str(exc)[:300])
+                reply = as_dict(text) if name == "propose_plan" else {}
+                if reply.get("status") == "PROPOSED":
+                    operations = call["args"]["operations"]
+                    pending = {
+                        "plan_id": reply["plan_id"],
+                        "expires_at": reply.get("expires_at"),
+                        "lines": await _describe(visible.get("resolve"), operations),
+                    }
+            seen.add(key)
+            results.append(ToolMessage(content=text, tool_call_id=call["id"], name=name))
+        return {"messages": results, "pending": pending}
+
+    async def confirm_node(state):
+        pending = state["pending"]
+        if auto_approve:
+            answer = "yes"
+        else:
+            answer = interrupt(pending)  # the human sees the dry-run and answers
+        verdict = str(answer).strip()
+        if verdict.lower() in APPROVE:
+            return await _execute(pending)
+        if verdict.lower() in REJECT:
+            return {"messages": [AIMessage("Cancelled. Nothing was changed.")], "pending": None}
+        feedback = f"The previous plan was not approved and is discarded. The user says: {verdict}"
+        return {"messages": [HumanMessage(feedback)], "pending": None, "steps": 0}
+
+    async def _execute(pending):
+        log.info("executing plan %s", pending["plan_id"])
+        result = as_dict(await executor.ainvoke({"plan_id": pending["plan_id"]}))
+        if result.get("ok") and result.get("status") == "EXECUTED":
+            text = "Done. Applied:\n" + "\n".join(f"- {line}" for line in pending["lines"])
+        else:
+            text = f"Nothing was changed. Execution failed: {_failure_reason(result)}"
+        return {"messages": [AIMessage(text)], "pending": None}
+
+    def after_agent(state):
+        return "tools" if state["messages"][-1].tool_calls else END
+
+    def after_tools(state):
+        return "confirm" if state.get("pending") else "agent"
+
+    def after_confirm(state):
+        return "agent" if isinstance(state["messages"][-1], HumanMessage) else END
+
+    graph = StateGraph(AgentState)
+    graph.add_node("agent", agent_node)
+    graph.add_node("tools", tools_node)
+    graph.add_node("confirm", confirm_node)
+    graph.set_entry_point("agent")
+    graph.add_conditional_edges("agent", after_agent, {"tools": "tools", END: END})
+    graph.add_conditional_edges("tools", after_tools, {"confirm": "confirm", "agent": "agent"})
+    graph.add_conditional_edges("confirm", after_confirm, {"agent": "agent", END: END})
+    return graph.compile(checkpointer=checkpointer)
