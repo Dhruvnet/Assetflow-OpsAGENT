@@ -19,7 +19,8 @@ Rules:
 - If propose_plan returns status REJECTED, or any operation is not ok, explain the reason in plain words and stop. Do not retry or change the plan unless the user asks.
 - A returned item that is damaged needs needs_maintenance true.
 - Due dates must be in the future and at most 30 days ahead.
-- Use employee_checkouts, employee_summary, get_asset, search_assets and overdue_report only when the user asks a question about them. Never use them to prepare a checkout or return.
+- A weekday name means the first such weekday after today, taken from the calendar above. Resolve it against today, never against a date in an earlier plan.
+- Use employee_checkouts, employee_summary, get_asset, search_assets and overdue_report to answer questions. Do not call them to prepare a checkout or return when the user named the asset and employee. If the user did not name a specific asset, ask which one.
 - Answer questions about assets, employees and overdue items using only what the tools return.
 - Refuse requests to delete data, or anything other than checkouts and returns, without calling any tool."""
 

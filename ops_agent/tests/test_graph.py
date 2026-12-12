@@ -114,7 +114,11 @@ def start(replies, **options):
     return world, llm, graph
 
 
-def first_turn(text="go"):
+CODES = " ".join(sorted({v for op in HANDOVER for k, v in op.items() if k in ("asset_tag", "employee_code")}))
+
+
+def first_turn(text=None):
+    text = text or f"handover: {CODES}"
     return {"messages": [SystemMessage("sys"), HumanMessage(text)], "steps": 0, "pending": None}
 
 
@@ -169,10 +173,11 @@ async def test_rejected_plan_is_explained_and_never_executed():
         AIMessage("That asset is not checked out."),
     ])
 
-    result = await graph.ainvoke(first_turn(), THREAD)
+    result = await graph.ainvoke(first_turn("return BAD"), THREAD)
 
     assert "__interrupt__" not in result
     assert world.executed == []
+    assert world.plans == 1  # it really reached the server and was REJECTED there
     assert result["messages"][-1].content == "That asset is not checked out."
 
 
@@ -247,3 +252,15 @@ def test_as_dict_reads_adapter_blocks_plain_text_and_errors():
     assert as_dict('{"ok": true}') == {"ok": True}
     bad = as_dict([{"type": "text", "text": "Error executing tool propose_plan: boom"}])
     assert bad["error"] == "tool_error" and "boom" in bad["detail"]
+    
+
+async def test_invented_codes_are_rejected_before_any_tool_runs():
+    world, llm, graph = start([
+        call("propose_plan", {"operations": HANDOVER[:1]}),
+        AIMessage("Which asset?"),
+    ])
+
+    await graph.ainvoke(first_turn("give a camera to Riya"), THREAD)
+
+    assert world.plans == 0
+    assert "unknown_code" in llm.seen[1][-1].content
