@@ -1,3 +1,4 @@
+import re
 from urllib.parse import quote
 
 from ops_agent.mcp_server.schemas import (
@@ -17,9 +18,21 @@ def _seg(value):
     """Make a value safe as a single URL path segment."""
     return quote(value, safe="")
 
+TAG_LIKE = re.compile(r"^([A-Za-z]{3})[\s_-]*0*(\d{1,3})$")
+
+
+def _tag_variant(query, key):
+    """'cam1', 'cam 1', 'cam-001' -> 'CAM-001'; 'emp6' -> 'EMP006'. None if not tag-like."""
+    match = TAG_LIKE.match(query)
+    if not match:
+        return None
+    prefix, number = match.group(1).upper(), int(match.group(2))
+    return f"{prefix}-{number:03d}" if key == "asset_tag" else f"{prefix}{number:03d}"
+
 
 async def _find(client, path, query, fields, key):
-    """Candidates for one query. If the whole phrase matches nothing, try its words.
+    """Candidates for one query. Tag-like text is normalized first; if the whole phrase
+    matches nothing, try its words.
 
     shortcut: word-split fallback, swap for server-side ranking if recall is poor.
     """
@@ -27,8 +40,10 @@ async def _find(client, path, query, fields, key):
     if not query:
         return {"ok": True, "matches": []}
     words = [w for w in query.split() if len(w) >= MIN_WORD_LEN]
+    variant = _tag_variant(query, key)
+    terms = [*([variant] if variant else []), query, *(words if len(words) > 1 else [])]
     rows = {}
-    for term in [query, *(words if len(words) > 1 else [])]:
+    for term in terms:
         result = await client.get(path, params={"search": term})
         if not result["ok"]:
             return result
@@ -36,8 +51,7 @@ async def _find(client, path, query, fields, key):
             rows.setdefault(row[key], pick(row, fields))
         if rows:
             break
-    return {"ok": True, "matches": list(rows.values())[:MAX_CANDIDATES]}
-
+    return {"matches": list(rows.values())[:MAX_CANDIDATES], "ok": True}
 
 async def resolve_names(client, employees, assets):
     out = {"ok": True, "employees": {}, "assets": {}}

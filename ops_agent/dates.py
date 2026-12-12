@@ -1,9 +1,20 @@
-from datetime import date, timedelta
+import os
+from datetime import date, datetime, timedelta
 
 
 def today():
-    # shortcut: real clock. B10b adds the ASSETFLOW_FIXED_NOW override here.
-    return date.today()
+    """Same env var the Django server freezes its clock with, so both sides agree."""
+    fixed = os.environ.get("ASSETFLOW_FIXED_NOW")
+    return datetime.fromisoformat(fixed).date() if fixed else date.today()
+
+
+def next_weekday(start, weekday):
+    """First `weekday` (Mon=0) strictly after `start`. A Friday asked on a Friday is next week's."""
+    return start + timedelta(days=(weekday - start.weekday() - 1) % 7 + 1)
+
+
+def due_iso(day, hour=18):
+    return f"{day:%Y-%m-%d}T{hour:02d}:00:00"
 
 
 def calendar_lines(start, days=14):

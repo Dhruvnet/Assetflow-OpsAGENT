@@ -15,7 +15,7 @@ REJECT = {"no", "n", "cancel"}
 LIMIT_REPLY = "I could not finish this within the step limit. Please rephrase or split the request."
 GIVE_UP_REPLY = "I could not form a valid tool call for that. Please rephrase the request."
 BAD_CALL_NOTE = "Your last tool call was malformed. Call the tool again with arguments that match its schema."
-
+FEEDBACK_PREFIX = "The previous plan was not approved and is discarded. The user says: "
 
 def tool_text(content):
     """MCP adapter tools return a list of content blocks; the servers put JSON in the text."""
@@ -205,7 +205,7 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
             return await _execute(pending)
         if verdict.lower() in REJECT:
             return {"messages": [AIMessage("Cancelled. Nothing was changed.")], "pending": None}
-        feedback = f"The previous plan was not approved and is discarded. The user says: {verdict}"
+        feedback = FEEDBACK_PREFIX + verdict
         return {"messages": [HumanMessage(feedback)], "pending": None, "steps": 0}
 
     async def _execute(pending):
