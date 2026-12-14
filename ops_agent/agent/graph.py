@@ -1,6 +1,6 @@
 import json
 import logging
-import time
+
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import END, StateGraph
 from langgraph.types import interrupt
@@ -81,9 +81,7 @@ async def _call_model(model, messages, tool_names=()):
     for attempt in (1, 2):
         convo = messages if attempt == 1 else [*messages, HumanMessage(note)]
         try:
-            t0 = time.perf_counter()
             reply = await model.ainvoke(convo)
-            log.warning("model call %.2fs", time.perf_counter() - t0)
         except Exception as exc:
             if "tool_use_failed" not in str(exc):  # Groq's code for a malformed call
                 raise
@@ -176,9 +174,7 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
                 text = _error_text("one_plan_at_a_time", "A plan is already waiting for approval.")
             else:
                 try:
-                    t0 = time.perf_counter()
                     text = tool_text(await visible[name].ainvoke(call["args"]))
-                    log.warning("tool %s %.2fs", name, time.perf_counter() - t0)
                 except Exception as exc:
                     log.exception("tool %s failed", name)
                     text = _error_text("tool_failed", str(exc)[:300])
