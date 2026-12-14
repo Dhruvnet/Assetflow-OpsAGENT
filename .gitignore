@@ -25,3 +25,6 @@ celerybeat-schedule*
 assetflow_dump.txt
 .env
 data/raw/
+
+data/para_cache.jsonl
+data/processed/
