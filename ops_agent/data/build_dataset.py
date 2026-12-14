@@ -68,6 +68,9 @@ def paraphrased(row, cache, k):
         entry = cache.get(cache_key(row, index, text))
         if not entry or k >= len(entry["variants"]):
             return None
+        variant = entry["variants"][k]
+        if len(variant) > 2 * len(text) + 30 or re.search(r"rewrit|token", variant, re.I):
+            return None  # the model answered the prompt instead of rewriting the message
         typed = noise.noisy(rng, entry["variants"][k], protect=entry["protect"], p_style=0)
         new["messages"][index]["content"] = prefix + typed
     new["id"] = f"{row['id']}-p{k + 1}"

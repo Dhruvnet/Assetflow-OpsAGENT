@@ -30,14 +30,17 @@ PATTERNS = [
 ]
 NAMES = {part.lower() for e in E.EMPLOYEES for part in e.name.split()}
 PROMPT = """Rewrite the message below 3 different ways, as a busy staff member typing to an equipment assistant.
+Tokens are fixed values: <PERSONn> is a person, <ITEMn> is equipment, <WHENn> is a date or duration,
+<NOTEn> is the condition of the item next to it, <VALUEn> is any other fixed word.
 Rules:
-- Same meaning: who takes what, what comes back, and request vs report stay as they are.
-- Tokens like <1> are fixed values. Use each exactly once, in the same order.
-- Do not add names, dates, numbers or details.
+- A person gets or returns an item. Never swap that direction.
+- Keep the same action. Lending, returning, asking and changing a plan must never turn into one another.
+- Keep a request a request and a report a report. Keep each <NOTEn> beside its item.
+- Use each token exactly once, in the same order. Do not add names, dates, numbers, reasons or details.
+- A message may have no tokens at all. Rewrite it anyway. Never reply with an error.
 Reply with only a JSON array of 3 strings.
 
 Message: """
-
 
 def spans(text, values):
     """Non-overlapping (start, end) ranges to protect: given values, codes, dates, typo'd day words."""
@@ -52,44 +55,64 @@ def spans(text, values):
     return sorted(kept)
 
 
-def mask(text, values):
+def kind_of(value, kinds):
+    low = value.lower()
+    if low in kinds:
+        return kinds[low]
+    if re.match(r"emp[\s-]?\d", low):
+        return "PERSON"
+    if re.match(r"(?:cam|lap|sen|veh)[\s-]?\d", low):
+        return "ITEM"
+    return "VALUE" if low in ("first", "second", "third") else "WHEN"
+
+
+def mask(text, kinds):
+    """kinds: {protected string: PERSON | ITEM | NOTE | VALUE}. Returns (masked text, originals)."""
+    kinds = {k.lower(): v for k, v in kinds.items()}
     parts, originals, last = [], [], 0
-    for number, (start, end) in enumerate(spans(text, values), 1):
-        parts += [text[last:start], f"<{number}>"]
-        originals.append(text[start:end])
+    for number, (start, end) in enumerate(spans(text, kinds), 1):
+        value = text[start:end]
+        parts += [text[last:start], f"<{kind_of(value, kinds)}{number}>"]
+        originals.append(value)
         last = end
     return "".join(parts) + text[last:], originals
 
 
-def restore(variant, originals):
+def restore(variant, masked, originals):
     """The variant with real values put back, or None if it broke a rule."""
-    if re.findall(r"<\d+>", variant) != [f"<{i}>" for i in range(1, len(originals) + 1)]:
+    tokens = re.findall(r"<[A-Z]+\d+>", masked)
+    if re.findall(r"<[A-Z]+\d+>", variant) != tokens:
         return None
-    rest = re.sub(r"<\d+>", " ", variant)
+    rest = re.sub(r"<[A-Z]+\d+>", " ", variant)
     if spans(rest, []) or NAMES & set(re.findall(r"[a-z]+", rest.lower())):
         return None
-    for number, value in enumerate(originals, 1):
-        variant = variant.replace(f"<{number}>", value)
+    for token, value in zip(tokens, originals):
+        variant = variant.replace(token, value)
     return variant.strip() or None
 
 
 def protected_values(row):
-    """Strings the gold calls depend on."""
-    values = set()
+    """{string the gold calls depend on: what it is}."""
+    values = {}
     for message in row["messages"]:
         for call in message.get("tool_calls", []):
             args = call["arguments"]
             if call["name"] == "resolve":
-                values.update(args["employees"] + args["assets"])
-            values.add(args.get("query") or "")
-            values.update(op.get("condition_note", "") for op in args.get("operations", []))
-    return values - {""}
+                values.update(dict.fromkeys(args["employees"], "PERSON"))
+                values.update(dict.fromkeys(args["assets"], "ITEM"))
+            values[args.get("query") or ""] = "VALUE"
+            values.update({op.get("condition_note", ""): "NOTE" for op in args.get("operations", [])})
+    values.pop("", None)
+    return values
 
 
 def ask_model(http, model, effort, masked):
-    body = {"model": model, "temperature": 0.9, "reasoning_effort": effort,
+    body = {"model": model, "temperature": 0.7, "reasoning_effort": effort,
+            # sized to the message: 3 rewrites fit, and it stays under the 1000 output tokens/min limit
+            "max_completion_tokens": min(900, len(masked) + 100),
             "messages": [{"role": "user", "content": PROMPT + masked}]}
     for attempt in range(6):
+        time.sleep(body["max_completion_tokens"] / 15)  # 15 tokens/s = 900 a minute, under the 1000 limit
         response = http.post(URL, json=body)
         if response.status_code == 200:
             content = response.json()["choices"][0]["message"]["content"]
@@ -97,17 +120,19 @@ def ask_model(http, model, effort, masked):
                 items = json.loads(content[content.index("["):content.rindex("]") + 1])
                 return [v for v in items if isinstance(v, str)]
             except ValueError:
-                continue
+                print(f"  unusable reply, keeping original only: {content[:150]!r}", flush=True)
+                return []
         if response.status_code == 429:
             wait = float(response.headers.get("retry-after", 30))
             if wait > 300:
                 sys.exit(f"Rate limit: retry in {wait / 60:.0f} min. Progress is saved, rerun this command then.")
+            print(f"  rate limited, waiting {wait:.0f}s: {response.text[:300]}", flush=True)
             time.sleep(wait + 1)
         elif response.status_code >= 500:
             time.sleep(5 * (attempt + 1))
         else:
             sys.exit(f"Groq {response.status_code}: {response.text[:300]}")
-    return []
+    return None
 
 
 def main(limit):
@@ -128,9 +153,13 @@ def main(limit):
     with httpx.Client(headers=headers, timeout=60) as http, B.CACHE.open("a", encoding="utf-8") as out:
         for number, (key, row, text) in enumerate(todo[:limit], 1):
             masked, originals = mask(text, protected_values(row))
+            answers = ask_model(http, model, effort, masked)
+            if answers is None:
+                print(f"  gave up on {key}, will retry on next run", flush=True)
+                continue
             variants = []
-            for raw in ask_model(http, model, effort, masked)[:3]:
-                new = restore(raw, originals)
+            for raw in answers[:3]:
+                new = restore(raw, masked, originals)
                 if new and new.lower() != text.lower() and new not in variants:
                     variants.append(new)
             asked, good = asked + 3, good + len(variants)

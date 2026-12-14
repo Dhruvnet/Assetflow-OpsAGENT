@@ -5,13 +5,12 @@ from ops_agent.data import templates as T
 
 def test_mask_round_trip_and_rejections():
     text = "give Riya Sharma the R6 until saaturday, lap 003 by 6 Feb"
-    masked, originals = P.mask(text, {"Riya Sharma", "R6"})
-    assert originals == ["Riya Sharma", "R6", "saaturday", "lap 003", "6 Feb"]
-    assert P.restore(masked, originals) == text
-    assert P.restore("<2> for <1>, <3> <4> <5>", originals) is None
-    assert P.restore("<1> <2> <3> <4>", originals) is None
-    assert P.restore(masked + " or friday", originals) is None
-    assert P.restore(masked + " and Amit", originals) is None
+    masked, originals = P.mask(text, {"Riya Sharma": "PERSON", "R6": "ITEM"})
+    assert masked == "give <PERSON1> the <ITEM2> until <WHEN3>, <ITEM4> by <WHEN5>"
+    assert P.restore(masked, masked, originals) == text
+    assert P.restore(masked.replace("<PERSON1> the <ITEM2>", "<ITEM2> the <PERSON1>"), masked, originals) is None
+    assert P.restore(masked + " or friday", masked, originals) is None  # invented date
+    assert P.restore(masked + " and Amit", masked, originals) is None  # invented name
 
 
 def test_split_covers_every_category():

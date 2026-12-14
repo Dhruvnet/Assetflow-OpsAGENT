@@ -219,7 +219,8 @@ def ask_text(tid, calls):
                     )
                     return f"'{q}' matches more than one {label}: {opts}. Which one do you mean?"
                 if not rows:
-                    return f"I couldn't find a {label} matching '{q}'. Can you give the exact name or code?"
+                    article = "an" if label == "asset" else "a"
+                    return f"I couldn't find {article} {label} matching '{q}'. Can you give the exact name or code?"
     return "What due date should I use?" if tid == "clarify_missing_date" else "Which asset do you mean?"
 
 
