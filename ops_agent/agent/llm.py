@@ -9,7 +9,7 @@ def get_llm(config, env):
         return ChatGroq(
             model=model,
             temperature=config["temperature"],
-            api_key=env.groq_api_key,
+            api_key=env.groq_api_key.strip(),
             reasoning_effort=config.get("reasoning_effort"),
         )
     # shortcut: only the hosted backend until B16 adds Ollama.

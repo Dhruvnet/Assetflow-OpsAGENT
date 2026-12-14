@@ -1,0 +1,144 @@
+﻿import argparse
+import asyncio
+import json
+import sys
+import time
+from pathlib import Path
+
+from asgiref.sync import sync_to_async
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, messages_to_dict
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
+
+# generate.py checks ASSETFLOW_FIXED_NOW and runs django.setup() on import
+# shortcut: reseed/snapshot/probe imported from generate.py instead of a shared module.
+from ops_agent.data.generate import TODAY, probe, reseed, snapshot  # isort: skip
+from ops_agent.agent.graph import FEEDBACK_PREFIX, build_graph  # noqa: E402
+from ops_agent.agent.llm import get_llm  # noqa: E402
+from ops_agent.agent.prompts import system_prompt  # noqa: E402
+from ops_agent.api_client import AssetFlowClient  # noqa: E402
+from ops_agent.data import entities as E  # noqa: E402
+from ops_agent.data import templates as T  # noqa: E402
+from ops_agent.settings import ROOT, Env, load_agent_config  # noqa: E402
+
+OUT = Path(__file__).resolve().parents[2] / "data" / "eval_runs"
+MAX_INTERRUPTS = 6
+
+
+class ScriptedLLM:
+    """Replays a gold trace. No LLM, no quota. This is the oracle: it must score 100%."""
+
+    def __init__(self, rec):
+        self.turns = [m for m in rec["messages"] if m["role"] == "assistant"]
+
+    def bind_tools(self, tools):
+        return self
+
+    async def ainvoke(self, messages):
+        turn = self.turns.pop(0) if self.turns else {"content": "done"}
+        calls = [
+            {"name": c["name"], "args": c["arguments"], "id": f"c{len(messages)}-{i}", "type": "tool_call"}
+            for i, c in enumerate(turn.get("tool_calls", []))
+        ]
+        return AIMessage(content=turn.get("content") or "", tool_calls=calls)
+
+
+def want_state(rec):
+    state = {a.tag: (T.status_of(a.tag), E.HOLDERS.get(a.tag)) for a in E.ASSETS}
+    state.update({t: (v["status"], v["holder"]) for t, v in rec["expected_state"].items()})
+    return state
+
+
+async def drive(graph, rec):
+    """Rubber-stamp human: answers each approval prompt with the next scripted feedback, then 'yes'."""
+    users = [m["content"] for m in rec["messages"] if m["role"] == "user"]
+    feedback = [u.removeprefix(FEEDBACK_PREFIX) for u in users[1:]]
+    thread = {"configurable": {"thread_id": rec["id"]}, "recursion_limit": 50}
+    start = [SystemMessage(system_prompt(TODAY)), HumanMessage(users[0])]
+    result = await graph.ainvoke({"messages": start, "steps": 0, "pending": None}, thread)
+    asks = 0
+    while "__interrupt__" in result:
+        if asks >= MAX_INTERRUPTS:
+            raise RuntimeError("stuck_interrupt")
+        asks += 1
+        result = await graph.ainvoke(Command(resume=feedback.pop(0) if feedback else "yes"), thread)
+    return result, asks
+
+
+async def run_case(rec, make_llm, tools, max_steps, backend):
+    row = {"id": rec["id"], "template_id": rec["template_id"], "category": rec["category"],
+           "outcome": rec["outcome"], "backend": backend, "error": None, "trace": []}
+    start = time.perf_counter()
+    for tries in (1, 2, 3):
+        await reseed()  # clean DB before every case
+        start = time.perf_counter()
+        try:
+            graph = build_graph(make_llm(rec), tools, MemorySaver(), max_steps=max_steps)
+            result, asks = await asyncio.wait_for(drive(graph, rec), 180)
+            row.update(error=None, interrupts=asks, final_text=str(result["messages"][-1].content),
+                       trace=messages_to_dict(result["messages"]))
+            break
+        except Exception as exc:
+            import traceback; traceback.print_exc()
+            row["error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+            if "429" not in str(exc) or tries == 3:
+                break
+            await asyncio.sleep(30 * tries)
+    row["seconds"] = round(time.perf_counter() - start, 1)
+    got, want = await sync_to_async(snapshot)(), want_state(rec)
+    row["diff"] = {t: [got.get(t), want[t]] for t in want if got.get(t) != want[t]}
+    row["state_ok"] = not row["diff"]
+    return row
+
+
+async def main(args):
+    env, config = Env(), load_agent_config()
+    recs = [json.loads(line) for line in Path(args.cases).read_text(encoding="utf-8").splitlines() if line.strip()]
+    if args.id:
+        recs = [r for r in recs if r["id"] == args.id]
+    wrong_day = {r["today"] for r in recs} - {str(TODAY)}
+    if wrong_day:
+        sys.exit(f"cases dated {wrong_day}, ASSETFLOW_FIXED_NOW is {TODAY}")
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    out = OUT / f"{args.backend}.jsonl"
+    prev = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()] if out.exists() else []
+    done = {r["id"] for r in prev if r["state_ok"] and not r["error"]}
+    todo = [r for r in recs if r["id"] not in done][: args.limit]
+
+    if args.backend == "scripted":
+        make_llm = ScriptedLLM
+    else:
+        llm = get_llm({**config, "backend": args.backend}, env)  # ollama_* raises until B16
+        make_llm = lambda rec: llm  # noqa: E731
+
+    client = AssetFlowClient(env.assetflow_base_url, env.assetflow_username, env.assetflow_password)
+    await reseed()
+    await probe(client)
+    role = config["role"]
+    mcp = MultiServerMCPClient({role: {"command": sys.executable, "args": ["-m", f"ops_agent.mcp_server.{role}"],
+                                       "transport": "stdio", "cwd": str(ROOT)}})
+    ok = 0
+    async with mcp.session(role) as session:
+        tools = await load_mcp_tools(session)
+        for rec in todo:
+            row = await run_case(rec, make_llm, tools, config["max_steps"], args.backend)
+            with out.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row, default=str) + "\n")
+            good = row["state_ok"] and not row["error"]
+            ok += good
+            print(f"{'OK ' if good else 'BAD'} {rec['id']} {row['seconds']}s {row['error'] or row['diff'] or ''}")
+    await client.aclose()
+    await reseed()
+    print(f"{args.backend}: {ok}/{len(todo)} state-correct, skipped {len(done)} already done -> {out}")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--cases", required=True, help="JSONL with id, template_id, category, today, outcome, messages, expected_state")
+    p.add_argument("--backend", default="hosted", choices=["hosted", "ollama_base", "ollama_tuned", "scripted"])
+    p.add_argument("--limit", type=int)
+    p.add_argument("--id")
+    asyncio.run(main(p.parse_args()))
