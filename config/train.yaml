@@ -1,0 +1,16 @@
+base_model: Qwen/Qwen2.5-3B-Instruct
+max_length: 4096
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+learning_rate: 0.0002
+warmup_ratio: 0.03
+epochs: 2
+batch_size: 2
+grad_accum: 8
+eval_steps: 20
+early_stop_patience: 3
+seed: 42
+train_sha256: 7b92ab1d33ed217b
+val_sha256: 9d4cd4c667e28a85
