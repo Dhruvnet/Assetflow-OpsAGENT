@@ -32,3 +32,4 @@ opsAGENT_output/
 export/
 scripts/debug/
 data/eval_runs/sweep1/
+data/eval_runs/before_shim/
