@@ -15,7 +15,7 @@ from langgraph.types import Command
 # generate.py checks ASSETFLOW_FIXED_NOW and runs django.setup() on import
 # shortcut: reseed/snapshot/probe imported from generate.py instead of a shared module.
 from ops_agent.data.generate import TODAY, probe, reseed, snapshot  # isort: skip
-from ops_agent.agent.graph import FEEDBACK_PREFIX, build_graph  # noqa: E402
+from ops_agent.agent.graph import FEEDBACK_PREFIX, GIVE_UP_REPLY, build_graph  # noqa: E402
 from ops_agent.agent.llm import get_llm  # noqa: E402
 from ops_agent.agent.prompts import system_prompt  # noqa: E402
 from ops_agent.api_client import AssetFlowClient  # noqa: E402
@@ -76,8 +76,9 @@ async def run_case(rec, make_llm, tools, max_steps, backend):
         start = time.perf_counter()
         try:
             graph = build_graph(make_llm(rec), tools, MemorySaver(), max_steps=max_steps)
-            result, asks = await asyncio.wait_for(drive(graph, rec), 180)
-            row.update(error=None, interrupts=asks, final_text=str(result["messages"][-1].content),
+            result, asks = await asyncio.wait_for(drive(graph, rec), 600)
+            final = str(result["messages"][-1].content)
+            row.update(error=None, interrupts=asks, final_text=final, gave_up=any(s in final for s in (GIVE_UP_REPLY, "<tool_call>", "</function>")),
                        trace=messages_to_dict(result["messages"]))
             break
         except Exception as exc:
@@ -105,8 +106,8 @@ async def main(args):
     OUT.mkdir(parents=True, exist_ok=True)
     out = OUT / f"{args.backend}.jsonl"
     prev = [json.loads(l) for l in out.read_text(encoding="utf-8").splitlines() if l.strip()] if out.exists() else []
-    done = {r["id"] for r in prev if r["state_ok"] and not r["error"]}
-    todo = [r for r in recs if r["id"] not in done][: args.limit]
+    done = {r["id"] for r in prev if not r["error"]}  # a real failure counts; only infra errors rerun
+    todo = [r for r in recs if args.id or r["id"] not in done][: args.limit]
 
     if args.backend == "scripted":
         make_llm = ScriptedLLM
@@ -127,9 +128,10 @@ async def main(args):
             row = await run_case(rec, make_llm, tools, config["max_steps"], args.backend)
             with out.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, default=str) + "\n")
-            good = row["state_ok"] and not row["error"]
+            good = row["state_ok"] and not row["error"] and not row.get("gave_up")
             ok += good
-            print(f"{'OK ' if good else 'BAD'} {rec['id']} {row['seconds']}s {row['error'] or row['diff'] or ''}")
+            tag = "GAVE_UP" if row.get("gave_up") else ("OK " if good else "BAD")
+            print(f"{tag} {rec['id']} {row['seconds']}s {row['error'] or row['diff'] or ''}")
     await client.aclose()
     await reseed()
     print(f"{args.backend}: {ok}/{len(todo)} state-correct, skipped {len(done)} already done -> {out}")

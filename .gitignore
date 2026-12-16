@@ -28,4 +28,6 @@ data/raw/
 
 data/para_cache.jsonl
 data/processed/
-Traning_output_best/
+opsAGENT_output/
+export/
+scripts/debug/
