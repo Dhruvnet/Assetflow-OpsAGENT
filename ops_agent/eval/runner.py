@@ -16,7 +16,7 @@ from langgraph.types import Command
 # shortcut: reseed/snapshot/probe imported from generate.py instead of a shared module.
 from ops_agent.data.generate import TODAY, probe, reseed, snapshot  # isort: skip
 from ops_agent.agent.graph import FEEDBACK_PREFIX, GIVE_UP_REPLY, build_graph  # noqa: E402
-from ops_agent.agent.llm import get_llm  # noqa: E402
+from ops_agent.agent.llm import STATS, get_llm  # noqa: E402
 from ops_agent.agent.prompts import system_prompt  # noqa: E402
 from ops_agent.api_client import AssetFlowClient  # noqa: E402
 from ops_agent.data import entities as E  # noqa: E402
@@ -71,6 +71,7 @@ async def run_case(rec, make_llm, tools, max_steps, backend):
     row = {"id": rec["id"], "template_id": rec["template_id"], "category": rec["category"],
            "outcome": rec["outcome"], "backend": backend, "error": None, "trace": []}
     start = time.perf_counter()
+    before = dict(STATS)
     for tries in (1, 2, 3):
         await reseed()  # clean DB before every case
         start = time.perf_counter()
@@ -88,6 +89,8 @@ async def run_case(rec, make_llm, tools, max_steps, backend):
                 break
             await asyncio.sleep(30 * tries)
     row["seconds"] = round(time.perf_counter() - start, 1)
+    row["model_calls"] = STATS["calls"] - before["calls"]
+    row["invalid_first_try"] = STATS["invalid"] - before["invalid"]
     got, want = await sync_to_async(snapshot)(), want_state(rec)
     row["diff"] = {t: [got.get(t), want[t]] for t in want if got.get(t) != want[t]}
     row["state_ok"] = not row["diff"]
@@ -112,7 +115,7 @@ async def main(args):
     if args.backend == "scripted":
         make_llm = ScriptedLLM
     else:
-        llm = get_llm({**config, "backend": args.backend}, env)  # ollama_* raises until B16
+        llm = get_llm({**config, "backend": args.backend}, env)
         make_llm = lambda rec: llm  # noqa: E731
 
     client = AssetFlowClient(env.assetflow_base_url, env.assetflow_username, env.assetflow_password)

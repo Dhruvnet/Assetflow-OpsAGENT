@@ -16,6 +16,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 
 _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
 _TOK_CACHE = {}
+STATS = {"calls": 0, "invalid": 0}  # model calls and malformed first tries, read by the eval runner
 
 
 def _tok(model_id):
@@ -100,6 +101,7 @@ class RawQwenChat(BaseChatModel):
                 "model": self.model,
                 "prompt": prompt,
                 "raw": True,
+                "keep_alive": "30m",
                 "stream": False,
                 "options": {
                     "temperature": self.temperature,
@@ -135,9 +137,13 @@ class RawQwenChat(BaseChatModel):
                                 "error": "arguments must be a JSON object, not a list",
                                 "type": "invalid_tool_call"})
                 continue
-            calls.append({"name": d["name"], "args": args, "id": cid, "type": "tool_call"})
+            calls.append({"name": d.get("name", ""), "args": args, "id": cid, "type": "tool_call"})
+        STATS["calls"] += 1
+        STATS["invalid"] += bool(invalid)
         content = "" if (calls or invalid) else text.strip()
-        msg = AIMessage(content=content, tool_calls=calls, invalid_tool_calls=invalid)
+        timing = {k: j.get(k) for k in ("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration")}
+        msg = AIMessage(content=content, tool_calls=calls, invalid_tool_calls=invalid,
+                        response_metadata=timing)
         return ChatResult(generations=[ChatGeneration(message=msg)])
     
 
