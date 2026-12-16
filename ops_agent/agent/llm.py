@@ -132,6 +132,9 @@ class RawQwenChat(BaseChatModel):
                                 "error": "malformed JSON", "type": "invalid_tool_call"})
                 continue
             args = d.get("arguments", {})
+            # the 3B models often send the operations list without its wrapper object
+            if d.get("name") == "propose_plan" and isinstance(args, list):
+                args = {"operations": args}
             if not isinstance(args, dict):
                 invalid.append({"name": d.get("name"), "args": json.dumps(args), "id": cid,
                                 "error": "arguments must be a JSON object, not a list",
