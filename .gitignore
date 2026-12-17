@@ -33,3 +33,5 @@ export/
 scripts/debug/
 data/eval_runs/sweep1/
 data/eval_runs/before_shim/
+data/eval_v2/scratch/
+data/eval_v2/runs/

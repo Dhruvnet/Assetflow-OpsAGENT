@@ -41,3 +41,12 @@ def test_stop_after_resolve_counts():
     msg = {"name": "resolve", "content": '{"employees": {"K": [{"is_active": false}]}, "assets": {}}'}
     assert stopped_on_resolve([msg], "Karan is inactive.")
     assert not stopped_on_resolve([msg], "Done.")
+    
+
+
+@pytest.mark.parametrize("extra,expected", [([], True), (["propose_plan"], False)])
+def test_read_that_also_plans_fails(extra, expected):
+    calls = [{"name": n, "args": {}} for n in ["search_assets", *extra]]
+    row = {"trace": [{"type": "ai", "data": {"tool_calls": calls}}],
+           "final_text": "CAM-001", "state_ok": True}
+    assert score(case("single_read", "search_assets"), row)["success"] is expected
