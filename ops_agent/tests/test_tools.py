@@ -8,7 +8,7 @@ from ops_agent.mcp_server.tools_read import (
     load_summary,
     resolve_names,
 )
-
+from ops_agent.approval import approve
 pytestmark = pytest.mark.anyio
 
 
@@ -204,3 +204,11 @@ async def test_my_checkouts_uses_the_configured_code():
     await employee.build_server(client, "EMP001").call_tool("my_checkouts", {})
 
     assert client.calls[0][1] == "employees/EMP001/checkouts/"
+    
+
+async def test_approve_posts_ref_with_retry():
+    client = FakeClient({("POST", "plans/p1/approve/"): ok({"plan_id": "p1"})})
+
+    await approve(client, "p1", "cli:local")
+
+    assert client.calls == [("POST", "plans/p1/approve/", {"approval_ref": "cli:local"}, True)]

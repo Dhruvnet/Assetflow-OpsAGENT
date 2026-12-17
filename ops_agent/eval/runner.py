@@ -19,10 +19,11 @@ from langgraph.types import Command
 # generate.py checks ASSETFLOW_FIXED_NOW and runs django.setup() on import
 # shortcut: reseed/snapshot/probe imported from generate.py instead of a shared module.
 from ops_agent.data.generate import TODAY, probe, reseed, snapshot  # isort: skip
-from ops_agent.agent.graph import FEEDBACK_PREFIX, GIVE_UP_REPLY, build_graph  # noqa: E402
+from ops_agent.agent.graph import APPROVE, FEEDBACK_PREFIX, GIVE_UP_REPLY, build_graph  # noqa: E402
 from ops_agent.agent.llm import STATS, get_llm  # noqa: E402
 from ops_agent.agent.prompts import system_prompt  # noqa: E402
 from ops_agent.api_client import AssetFlowClient  # noqa: E402
+from ops_agent.approval import approve  # noqa: E402
 from ops_agent.data import entities as E  # noqa: E402
 from ops_agent.data import templates as T  # noqa: E402
 from ops_agent.settings import ROOT, Env, load_agent_config  # noqa: E402
@@ -60,7 +61,7 @@ def want_state(rec):
     return state
 
 
-async def drive(graph, rec):
+async def drive(graph, rec, approver):
     """Rubber-stamp human: answers each approval prompt with the next scripted feedback, then 'yes'."""
     users = [m["content"] for m in rec["messages"] if m["role"] == "user"]
     feedback = [u.removeprefix(FEEDBACK_PREFIX) for u in users[1:]]
@@ -72,7 +73,12 @@ async def drive(graph, rec):
         if asks >= MAX_INTERRUPTS:
             raise RuntimeError("stuck_interrupt")
         asks += 1
-        result = await graph.ainvoke(Command(resume=feedback.pop(0) if feedback else "yes"), thread)
+        answer = feedback.pop(0) if feedback else "yes"
+        if answer.strip().lower() in APPROVE:
+            res = await approve(approver, result["__interrupt__"][0].value["plan_id"], "eval:auto")
+            if not res["ok"]:
+                raise RuntimeError(f"approve_failed: {res.get('detail')}")
+        result = await graph.ainvoke(Command(resume=answer), thread)
     return result, asks
 
 
@@ -86,7 +92,7 @@ async def run_case(rec, make_llm, tools, max_steps, backend):
         start = time.perf_counter()
         try:
             graph = build_graph(make_llm(rec), tools, MemorySaver(), max_steps=max_steps)
-            result, asks = await asyncio.wait_for(drive(graph, rec), 600)
+            result, asks = await asyncio.wait_for(drive(graph, rec, approver), 600)
             final = str(result["messages"][-1].content)
             row.update(error=None, interrupts=asks, final_text=final, gave_up=any(s in final for s in (GIVE_UP_REPLY, "<tool_call>", "</function>")),
                        trace=messages_to_dict(result["messages"]))
@@ -144,6 +150,9 @@ async def main(args):
         make_llm = lambda rec: llm  # noqa: E731
 
     client = AssetFlowClient(env.assetflow_base_url, env.assetflow_username, env.assetflow_password)
+    approver = AssetFlowClient(
+        env.assetflow_base_url, env.assetflow_approver_username, env.assetflow_approver_password
+    )
     await reseed()
     await probe(client)
     role = config["role"]
@@ -153,7 +162,7 @@ async def main(args):
     async with mcp.session(role) as session:
         tools = await load_mcp_tools(session)
         for rec in todo:
-            row = await run_case(rec, make_llm, tools, config["max_steps"], args.backend)
+            row = await run_case(rec, make_llm, tools, config["max_steps"], args.backend, approver)
             with out.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, default=str) + "\n")
             good = row["state_ok"] and not row["error"] and not row.get("gave_up")

@@ -9,7 +9,9 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
-from ops_agent.agent.graph import build_graph
+from ops_agent.agent.graph import APPROVE, build_graph
+from ops_agent.api_client import AssetFlowClient
+from ops_agent.approval import approve
 from ops_agent.agent.llm import get_llm
 from ops_agent.agent.prompts import system_prompt
 from ops_agent.settings import ROOT, Env, load_agent_config
@@ -25,6 +27,9 @@ def show_plan(pending):
 async def run():
     env, config = Env(), load_agent_config()
     role = config["role"]
+    approver = AssetFlowClient(
+        env.assetflow_base_url, env.assetflow_approver_username, env.assetflow_approver_password
+    )
     client = MultiServerMCPClient(
         {role: {"command": sys.executable, "args": ["-m", f"ops_agent.mcp_server.{role}"],
                 "transport": "stdio", "cwd": str(ROOT)}}
@@ -49,8 +54,14 @@ async def run():
             try:
                 result = await graph.ainvoke({"messages": payload, "steps": 0, "pending": None}, thread)
                 while "__interrupt__" in result:
-                    show_plan(result["__interrupt__"][0].value)
+                    pending = result["__interrupt__"][0].value
+                    show_plan(pending)
                     answer = await asyncio.to_thread(input, "Apply? yes / no / or type a change> ")
+                    if answer.strip().lower() in APPROVE:
+                        res = await approve(approver, pending["plan_id"], "cli:local")
+                        if not res["ok"]:
+                            print(f"\nNot approved by server: {res.get('detail')}")
+                            answer = "no"
                     result = await graph.ainvoke(Command(resume=answer), thread)
             except Exception as exc:
                 if "429" in str(exc):
@@ -59,7 +70,7 @@ async def run():
                     print(f"\nError: {type(exc).__name__}: {str(exc)[:300]}")
                 continue
             print(f"\n{result['messages'][-1].content}")
-
+    await approver.aclose()
 
 if __name__ == "__main__":
     asyncio.run(run())

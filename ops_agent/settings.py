@@ -18,6 +18,8 @@ class Env(BaseSettings):
     assetflow_employee_password: str = ""
     assetflow_employee_code: str = ""
     groq_api_key: str = ""
+    assetflow_approver_username: str = ""
+    assetflow_approver_password: str = ""
     ollama_host: str = "http://localhost:11434"
 
 
