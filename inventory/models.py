@@ -134,11 +134,7 @@ class OverdueNotice(models.Model):
 
 
 class OperationPlan(models.Model):
-    """The person who physically holds a checked-out asset.
-
-    ``user`` links the record to a login. A linked non-staff user gets
-    the employee role: read-only, scoped to their own records.
-    """
+    """A dry-run of 1 to 6 operations, executable once, only after approval by a user other than its creator."""
 
     class Status(models.TextChoices):
         PROPOSED = "PROPOSED", "Proposed"
@@ -159,6 +155,17 @@ class OperationPlan(models.Model):
     result = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
+    
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="approved_plans",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    # Who the front-end says clicked, e.g. "slack:U123".
+    approval_ref = models.CharField(max_length=120, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

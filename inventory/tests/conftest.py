@@ -19,3 +19,11 @@ def api_client(db):
     client = APIClient()
     client.force_authenticate(user=user)
     return client
+
+@pytest.fixture
+def approver_client(db):
+    """A second staff user, for approving plans api_client created."""
+    user = User.objects.create_user(username="approver", password="x", is_staff=True)
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client

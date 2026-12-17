@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import pytest
 from django.db import close_old_connections
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from inventory.models import Asset, CheckOut, Employee, OperationPlan
 from inventory.services.plan import execute_plan
@@ -144,10 +145,21 @@ def _exec_url(plan_id):
 def _checkout_op(tag="CAM-002", code="EMP002"):
     return {"op": "checkout", "asset_tag": tag, "employee_code": code, "due_at": _due()}
 
+def _approve(client, plan_id, ref="test"):
+    return client.post(f"{URL}{plan_id}/approve/", {"approval_ref": ref}, format="json")
+
+
+def _client(django_user_model, name, is_staff):
+    client = APIClient()
+    client.force_authenticate(
+        django_user_model.objects.create_user(username=name, password="x", is_staff=is_staff)
+    )
+    return client
 
 @pytest.mark.django_db
-def test_execute_applies_once_and_replays(api_client, world):
+def test_execute_applies_once_and_replays(api_client, approver_client, world):
     plan_id = _propose(api_client, [_checkout_op()])
+    assert _approve(approver_client, plan_id).status_code == 200
 
     first = api_client.post(_exec_url(plan_id), format="json")
     second = api_client.post(_exec_url(plan_id), format="json")
@@ -161,11 +173,12 @@ def test_execute_applies_once_and_replays(api_client, world):
 
 
 @pytest.mark.django_db
-def test_mid_plan_failure_rolls_back_everything(api_client, world):
+def test_mid_plan_failure_rolls_back_everything(api_client, approver_client, world):
     plan_id = _propose(
         api_client,
         [{"op": "return", "asset_tag": "CAM-001"}, _checkout_op()],
     )
+    assert _approve(approver_client, plan_id).status_code == 200
     # World changes between approval and execute.
     Asset.objects.filter(asset_tag="CAM-002").update(status=Asset.Status.MAINTENANCE)
     before = _db_state()
@@ -179,8 +192,9 @@ def test_mid_plan_failure_rolls_back_everything(api_client, world):
 
 
 @pytest.mark.django_db
-def test_expired_plan_rejected(api_client, world):
+def test_expired_plan_rejected(api_client, approver_client, world):
     plan_id = _propose(api_client, [_checkout_op()])
+    assert _approve(approver_client, plan_id).status_code == 200
     OperationPlan.objects.filter(pk=plan_id).update(
         expires_at=timezone.now() - timedelta(seconds=1)
     )
@@ -212,6 +226,7 @@ def test_other_users_or_unknown_plan_is_404(api_client, world, django_user_model
         operations=[_checkout_op()],
         dry_run=[],
         expires_at=timezone.now() + timedelta(minutes=10),
+        approved_at=timezone.now(),
     )
 
     assert api_client.post(_exec_url(plan.id)).status_code == 404
@@ -231,6 +246,7 @@ def test_concurrent_plans_for_one_asset_one_succeeds(django_user_model):
             operations=[_checkout_op("CAM-050", code)],
             dry_run=[],
             expires_at=timezone.now() + timedelta(minutes=10),
+            approved_at=timezone.now(),   # <-- add
         )
         for code in ("EMP050", "EMP051")
     ]
@@ -249,3 +265,62 @@ def test_concurrent_plans_for_one_asset_one_succeeds(django_user_model):
     assert CheckOut.objects.filter(
         asset__asset_tag="CAM-050", returned_at__isnull=True
     ).count() == 1
+    
+
+# ============================================================
+# Approval
+# ============================================================
+
+
+@pytest.mark.django_db
+def test_unapproved_plan_cannot_execute(api_client, world):
+    plan_id = _propose(api_client, [_checkout_op()])
+    before = _db_state()
+
+    assert api_client.post(_exec_url(plan_id)).status_code == 409
+    assert _db_state() == before
+    assert OperationPlan.objects.get(pk=plan_id).status == "PROPOSED"
+
+
+@pytest.mark.django_db
+def test_creator_and_non_staff_cannot_approve(api_client, world, django_user_model):
+    plan_id = _propose(api_client, [_checkout_op()])
+    non_staff = _client(django_user_model, "emp", is_staff=False)
+
+    assert _approve(api_client, plan_id).status_code == 403
+    assert _approve(non_staff, plan_id).status_code == 403
+    assert OperationPlan.objects.get(pk=plan_id).approved_at is None
+
+
+@pytest.mark.django_db
+def test_approve_is_idempotent_and_then_executes(
+    api_client, approver_client, world, django_user_model
+):
+    plan_id = _propose(api_client, [_checkout_op()])
+    second_approver = _client(django_user_model, "approver2", is_staff=True)
+
+    first = _approve(approver_client, plan_id, "slack:U1")
+    again = _approve(second_approver, plan_id, "slack:U2")
+
+    assert first.status_code == again.status_code == 200
+    assert first.data == again.data
+    assert api_client.post(_exec_url(plan_id)).status_code == 200
+    plan = OperationPlan.objects.get(pk=plan_id)
+    assert plan.status == "EXECUTED"
+    assert plan.approved_by.username == "approver"
+    assert plan.approval_ref == "slack:U1"
+
+
+@pytest.mark.django_db
+def test_cannot_approve_expired_rejected_or_unknown(api_client, approver_client, world):
+    expired = _propose(api_client, [_checkout_op()])
+    OperationPlan.objects.filter(pk=expired).update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+    rejected = api_client.post(
+        URL, {"operations": [{"op": "return", "asset_tag": "CAM-002"}]}, format="json"
+    ).data["plan_id"]
+
+    assert _approve(approver_client, expired).status_code == 409
+    assert _approve(approver_client, rejected).status_code == 409
+    assert _approve(approver_client, uuid.uuid4()).status_code == 404

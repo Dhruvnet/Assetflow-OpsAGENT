@@ -2,7 +2,12 @@ from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
-from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework.exceptions import (
+    APIException,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
 
 from inventory.exceptions import Conflict
 from inventory.models import Asset, CheckOut, Employee, OperationPlan
@@ -86,7 +91,27 @@ def propose_plan(*, user, operations):
         dry_run=results,
         expires_at=timezone.now() + PLAN_TTL,
     )
-    
+
+def approve_plan(*, user, plan_id, ref=""):
+    """Record approval by a user other than the creator. Safe to call twice."""
+    with transaction.atomic():
+        plan = OperationPlan.objects.select_for_update().filter(pk=plan_id).first()
+        if plan is None:
+            raise NotFound({"detail": "Plan does not exist."})
+        if plan.creator_id == user.id:
+            raise PermissionDenied({"detail": "The creator cannot approve its own plan."})
+        if plan.approved_at is not None:
+            return plan  # already approved: keep the first approver
+        if plan.status != OperationPlan.Status.PROPOSED:
+            raise Conflict({"detail": "Only a proposed plan can be approved."})
+        if timezone.now() >= plan.expires_at:
+            raise Conflict({"detail": "Plan has expired. Propose it again."})
+        plan.approved_by = user
+        plan.approved_at = timezone.now()
+        plan.approval_ref = ref[:120]
+        plan.save(update_fields=["approved_by", "approved_at", "approval_ref"])
+    return plan
+
 
 def _lock_rows(operations):
     """Lock every row the plan touches in one global order: assets, then employees."""
@@ -116,6 +141,8 @@ def execute_plan(*, user, plan_id):
             raise Conflict({"detail": "Plan failed its dry-run and cannot execute."})
         if timezone.now() >= plan.expires_at:
             raise Conflict({"detail": "Plan has expired. Propose it again."})
+        if plan.approved_at is None:
+            raise Conflict({"detail": "Plan has not been approved."})
 
         _lock_rows(plan.operations)
         results = []

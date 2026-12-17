@@ -58,7 +58,7 @@ def build_server(client):
 
     @mcp.tool()
     async def execute_plan(plan_id: UUID) -> dict:
-        """Apply an approved plan. The application calls this after a human approves; the model never does."""
+        """Apply a plan that a different user has approved. Returns a conflict if it is not approved. The application calls this after approval; the model never does."""
         return await run_plan(client, str(plan_id))
 
     return mcp
