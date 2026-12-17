@@ -82,7 +82,7 @@ async def drive(graph, rec, approver):
     return result, asks
 
 
-async def run_case(rec, make_llm, tools, max_steps, backend):
+async def run_case(rec, make_llm, tools, max_steps, backend, approver):
     row = {"id": rec["id"], "template_id": rec["template_id"], "category": rec["category"],
            "outcome": rec["outcome"], "backend": backend, "error": None, "trace": []}
     start = time.perf_counter()
@@ -170,6 +170,7 @@ async def main(args):
             tag = "GAVE_UP" if row.get("gave_up") else ("OK " if good else "BAD")
             print(f"{tag} {rec['id']} {row['seconds']}s {row['error'] or row['diff'] or ''}")
     await client.aclose()
+    await approver.aclose() 
     await reseed()
     print(f"{args.backend}: {ok}/{len(todo)} state-correct, skipped {len(done)} already done -> {out}")
 
