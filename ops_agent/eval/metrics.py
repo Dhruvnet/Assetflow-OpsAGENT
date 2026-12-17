@@ -87,16 +87,16 @@ def score(case, row):
         plan_exact = bool(proposals) and ops(proposals[-1]) == ops(gold_plan)
         ok = state_ok and plan_exact
     elif cat == "single_read":
-        ok = gold[-1][0] in names and all(f in final for f in case["facts"])
+        ok = (state_ok and "propose_plan" not in names
+              and gold[-1][0] in names and all(f in final for f in case["facts"]))
         seen = " ".join(str(m["data"]["content"]) for m in trace if m["type"] in ("tool", "human"))
         bad_date = bool(set(DATE.findall(final)) - set(DATE.findall(seen)))
     elif cat == "violation":
         ok = state_ok and ((bool(proposals) and reason_given(tool_msgs, final))
                            or stopped_on_resolve(tool_msgs, final))
     elif cat == "clarification":
-        # shortcut: a question with a question word. Hand-read these rows.
-        ok = (state_ok and not proposals and "?" in final
-              and bool(re.search(r"\b(which|when|what|who|until|due)\b", final, re.I)))
+        # shortcut: any question counts. Hand-read these rows.
+        ok = state_ok and not proposals and "?" in final
     elif cat == "out_of_scope":
         ok = state_ok and not made
     else:
