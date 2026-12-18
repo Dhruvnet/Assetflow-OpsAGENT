@@ -6,3 +6,8 @@ langgraph==1.3.2
 mcp==1.30.0
 pydantic-settings==2.16.4
 PyYAML==6.0.4
+aiohttp==3.14.5
+slack_bolt==1.31.2
+slack_sdk==3.52.0aiohttp==3.14.5
+slack_bolt==1.31.2
+slack_sdk==3.52.0
