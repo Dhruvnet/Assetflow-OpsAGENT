@@ -8,6 +8,4 @@ pydantic-settings==2.16.4
 PyYAML==6.0.4
 aiohttp==3.14.5
 slack_bolt==1.31.2
-slack_sdk==3.52.0aiohttp==3.14.5
-slack_bolt==1.31.2
 slack_sdk==3.52.0
