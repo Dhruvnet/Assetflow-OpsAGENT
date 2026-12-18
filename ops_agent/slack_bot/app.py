@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import sys
-
+import os
 import yaml
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
@@ -114,7 +114,7 @@ async def main():
     )
     mcp = MultiServerMCPClient(
         {"admin": {"command": sys.executable, "args": ["-m", "ops_agent.mcp_server.admin"],
-                   "transport": "stdio", "cwd": str(ROOT)}}
+                   "transport": "stdio", "cwd": str(ROOT), "env": dict(os.environ)}}
     )
     async with mcp.session("admin") as server:
         graph = build_graph(
