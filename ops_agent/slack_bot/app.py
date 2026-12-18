@@ -46,6 +46,8 @@ def plan_blocks(thread_id, plan):
 
 def build_app(token, session):
     app = AsyncApp(token=token)
+    
+    active = set()  # threads the bot started; follow-ups there need no tag
 
     async def handle(event, client):
         channel, user = event["channel"], event.get("user")
@@ -61,6 +63,7 @@ def build_app(token, session):
             return
         await reply("Working on it")
         thread_id = f"{channel}:{root}"
+        active.add(thread_id)
         try:
             kind, out = await session.turn(thread_id, text)
         except Exception as exc:
@@ -75,8 +78,15 @@ def build_app(token, session):
         await handle(event, client)
 
     @app.event("message")
-    async def on_message(event, client):
-        if event.get("channel_type") == "im" and not event.get("bot_id") and not event.get("subtype"):
+    async def on_message(event, client, context):
+        if event.get("bot_id") or event.get("subtype"):
+            return
+        if event.get("channel_type") == "im":
+            return await handle(event, client)
+        thread = f"{event['channel']}:{event.get('thread_ts')}"
+        tagged = f"<@{context.bot_user_id}>" in event.get("text", "")
+        # a tagged message already arrives as app_mention, so skip it here
+        if event.get("thread_ts") and thread in active and not tagged:
             await handle(event, client)
 
     @app.action(re.compile("^plan_(approve|reject)$"))
