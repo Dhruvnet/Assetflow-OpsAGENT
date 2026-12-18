@@ -1,0 +1,30 @@
+databases:
+  - name: assetflow-db-rh
+    plan: free
+    databaseName: assetflow_rh
+    user: assetflow_rh
+
+services:
+  - type: web
+    name: assetflow-ops-agent-rh
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/v1/health/
+    envVars:
+      - {key: DEBUG, value: "False"}
+      - {key: PORT, value: "10000"}
+      - {key: SECRET_KEY, generateValue: true}
+      - {key: POSTGRES_SSLMODE, value: prefer}
+      - {key: POSTGRES_DB, fromDatabase: {name: assetflow-db-rh, property: database}}
+      - {key: POSTGRES_USER, fromDatabase: {name: assetflow-db-rh, property: user}}
+      - {key: POSTGRES_PASSWORD, fromDatabase: {name: assetflow-db-rh, property: password}}
+      - {key: POSTGRES_HOST, fromDatabase: {name: assetflow-db-rh, property: host}}
+      - {key: POSTGRES_PORT, fromDatabase: {name: assetflow-db-rh, property: port}}
+      - {key: ASSETFLOW_BASE_URL, sync: false}
+      - {key: ASSETFLOW_USERNAME, sync: false}
+      - {key: ASSETFLOW_PASSWORD, sync: false}
+      - {key: ASSETFLOW_APPROVER_USERNAME, sync: false}
+      - {key: ASSETFLOW_APPROVER_PASSWORD, sync: false}
+      - {key: GROQ_API_KEY, sync: false}
+      - {key: SLACK_BOT_TOKEN, sync: false}
+      - {key: SLACK_APP_TOKEN, sync: false}

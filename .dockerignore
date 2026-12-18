@@ -6,3 +6,7 @@ __pycache__/
 celerybeat-schedule*
 .pytest_cache/
 *.sqlite3
+.venv
+.git
+notebook
+__pycache__
