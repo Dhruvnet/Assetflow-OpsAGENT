@@ -78,7 +78,7 @@ def _unknown_codes(args, messages):
 async def _call_model(model, messages, tool_names=()):
     """One model call, with a single repair attempt for a malformed tool call."""
     note = BAD_CALL_NOTE
-    for attempt in (1, 2):
+    for attempt in (1, 2, 3):
         convo = messages if attempt == 1 else [*messages, HumanMessage(note)]
         try:
             reply = await model.ainvoke(convo)
@@ -87,8 +87,8 @@ async def _call_model(model, messages, tool_names=()):
                 raise
             log.warning("attempt %d tool_use_failed: %s", attempt, str(exc)[:1500])
             note = (
-                f"{BAD_CALL_NOTE} Valid tool names, exact spelling: {', '.join(tool_names)}. "
-                f"Provider error: {str(exc)[:500]}"
+                f"{BAD_CALL_NOTE} The only tools that exist, exact spelling: {', '.join(tool_names)}. "
+                "Use one of these names. Do not invent others."
             )
             continue
         if reply.tool_calls or not reply.invalid_tool_calls:

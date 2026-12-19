@@ -8,7 +8,9 @@ from langgraph.types import Command
 from ops_agent.agent.graph import APPROVE, REJECT
 from ops_agent.agent.prompts import system_prompt
 from ops_agent.approval import approve
+import logging
 
+log = logging.getLogger(__name__)
 
 class Session:
     def __init__(self, graph, approver, users):

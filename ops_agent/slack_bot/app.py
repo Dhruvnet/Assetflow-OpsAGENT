@@ -12,7 +12,7 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.memory import MemorySaver
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
-
+from datetime import datetime, timedelta, timezone
 from ops_agent.agent.graph import build_graph
 from ops_agent.agent.llm import get_llm
 from ops_agent.api_client import AssetFlowClient
@@ -21,18 +21,31 @@ from ops_agent.slack_bot.session import Session
 
 log = logging.getLogger(__name__)
 LABELS = {"approved": "Approved", "rejected": "Rejected", "failed": "Not approved, clicked"}
+LOCAL = timezone(timedelta(hours=5, minutes=30))  # IST, hardcoded
+ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?")
 
+
+def pretty(ts):
+    try:
+        d = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return ts
+    if d.tzinfo:  # timezone-aware (expiry): convert. Naive (due date): show as given.
+        d = d.astimezone(LOCAL)
+    return d.strftime("%a %d %b %Y, %H:%M")
 
 def error_line(exc):
     log.exception("request failed")
     if "429" in str(exc):
-        return "Rate limited, try again in a minute."
+        wait = re.search(r"try again in ([\w.]+)", str(exc))
+        return f"Rate limited by Groq. Retry in {wait.group(1) if wait else 'a while'}."
     return f"Error: {type(exc).__name__}. Check the data before retrying; details are in the bot console."
 
 
 def plan_blocks(thread_id, plan):
-    text = "\n".join(["Proposed plan (nothing has changed yet):", *plan["lines"],
-                      f"Expires: {plan['expires_at']}", "To change it, reply in this thread."])
+    lines = [ISO.sub(lambda m: pretty(m.group()), ln) for ln in plan["lines"]]
+    text = "\n".join(["Proposed plan (nothing has changed yet):", *lines,
+                      f"Expires: {pretty(plan['expires_at'])} IST", "To change it, reply in this thread."])
     value = json.dumps({"t": thread_id, "p": plan["plan_id"]})
     buttons = [
         {"type": "button", "action_id": f"plan_{v}", "style": style, "value": value,
@@ -47,7 +60,7 @@ def plan_blocks(thread_id, plan):
 def build_app(token, session):
     app = AsyncApp(token=token)
     
-    active = set()  # threads the bot started; follow-ups there need no tag
+    active = {}  # thread_id -> user who started it; only they can follow up untagged
 
     async def handle(event, client):
         channel, user = event["channel"], event.get("user")
@@ -63,7 +76,7 @@ def build_app(token, session):
             return
         await reply("Working on it")
         thread_id = f"{channel}:{root}"
-        active.add(thread_id)
+        active.setdefault(thread_id, user)
         try:
             kind, out = await session.turn(thread_id, text)
         except Exception as exc:
@@ -86,7 +99,8 @@ def build_app(token, session):
         thread = f"{event['channel']}:{event.get('thread_ts')}"
         tagged = f"<@{context.bot_user_id}>" in event.get("text", "")
         # a tagged message already arrives as app_mention, so skip it here
-        if event.get("thread_ts") and thread in active and not tagged:
+        if (event.get("thread_ts") and not tagged
+                and active.get(thread) == event.get("user")):
             await handle(event, client)
 
     @app.action(re.compile("^plan_(approve|reject)$"))
@@ -127,8 +141,10 @@ async def main():
                    "transport": "stdio", "cwd": str(ROOT), "env": dict(os.environ)}}
     )
     async with mcp.session("admin") as server:
+        tools = await load_mcp_tools(server)
+        print([t.name for t in tools])
         graph = build_graph(
-            get_llm(config, env), await load_mcp_tools(server), MemorySaver(),
+            get_llm(config, env), tools, MemorySaver(),
             max_steps=config["max_steps"],
         )
         app = build_app(env.slack_bot_token, Session(graph, approver, users))

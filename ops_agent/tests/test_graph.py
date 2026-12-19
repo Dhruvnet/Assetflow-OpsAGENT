@@ -223,11 +223,12 @@ async def test_malformed_call_gets_one_repair_attempt():
     assert "malformed" in llm.seen[1][-1].content
 
 
-async def test_two_malformed_calls_give_up():
-    _, _, graph = start([Exception("tool_use_failed"), Exception("tool_use_failed")])
+async def test_three_malformed_calls_give_up():
+    _, llm, graph = start([Exception("tool_use_failed") for _ in range(3)])
 
     result = await graph.ainvoke(first_turn(), THREAD)
 
+    assert len(llm.seen) == 3  # all 3 attempts used, no more
     assert "could not form a valid tool call" in result["messages"][-1].content
 
 
