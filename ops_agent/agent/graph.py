@@ -1,6 +1,6 @@
 import json
 import logging
-
+import time
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import END, StateGraph
 from langgraph.types import interrupt
@@ -152,7 +152,9 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
         steps = state.get("steps", 0)
         if steps >= max_steps:
             return {"messages": [AIMessage(LIMIT_REPLY)]}
+        started = time.perf_counter()
         reply = await _call_model(model, state["messages"], list(visible))
+        log.info("model call %d took %.1fs", steps + 1, time.perf_counter() - started)
         return {"messages": [reply], "steps": steps + 1}
 
     async def tools_node(state):
@@ -173,8 +175,10 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
             elif name == "propose_plan" and pending:
                 text = _error_text("one_plan_at_a_time", "A plan is already waiting for approval.")
             else:
+                started = time.perf_counter()
                 try:
                     text = tool_text(await visible[name].ainvoke(call["args"]))
+                    log.info("tool %s took %.1fs", name, time.perf_counter() - started)
                 except Exception as exc:
                     log.exception("tool %s failed", name)
                     text = _error_text("tool_failed", str(exc)[:300])

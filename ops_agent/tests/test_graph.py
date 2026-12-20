@@ -52,6 +52,7 @@ class World:
 
     def __init__(self):
         self.calls, self.executed, self.plans = [], [], 0
+        self.free = []  # what search_assets returns
 
     def tools(self):
         world = self
@@ -73,10 +74,12 @@ class World:
             return blocks({"ok": True, "total": 1, "overdue": [{"asset_tag": "CAM-003"}]})
 
         @tool
-        async def search_assets(query: str) -> list:
+        async def search_assets(
+            query: str | None = None, status: str | None = None, category: str | None = None
+        ) -> list:
             """search"""
             world.calls.append("search_assets")
-            return blocks({"ok": True, "total": 0, "assets": []})
+            return blocks({"ok": True, "total": len(world.free), "assets": world.free})
 
         @tool
         async def propose_plan(operations: list[dict]) -> list:
@@ -87,7 +90,11 @@ class World:
             return blocks({
                 "ok": True, "plan_id": f"p{world.plans}", "expires_at": "soon",
                 "status": "REJECTED" if bad else "PROPOSED",
-                "results": [{"index": i, "status": "conflict" if bad else "ok"} for i in range(len(operations))],
+                "results": [
+                    {"index": i, "status": "conflict", "detail": {"asset_tag": "Asset is not available for checkout."}}
+                    if bad else {"index": i, "status": "ok"}
+                    for i in range(len(operations))
+                ],
             })
 
         @tool
@@ -265,3 +272,63 @@ async def test_invented_codes_are_rejected_before_any_tool_runs():
 
     assert world.plans == 0
     assert "unknown_code" in llm.seen[1][-1].content
+    
+OUT = {"op": "checkout", "asset_tag": "BAD", "employee_code": "EMP001", "due_at": "2026-12-18T18:00:00"}
+ALT = {"op": "checkout", "asset_tag": "CAM-001", "employee_code": "EMP001", "due_at": "2026-12-18T18:00:00"}
+REQUEST = "check out BAD to EMP001"
+FREE = [{"asset_tag": "CAM-001", "name": "Sony A7 III", "category": "CAMERA", "status": "AVAILABLE"}]
+SEARCH = {"category": "CAMERA", "status": "AVAILABLE"}
+
+
+async def test_failed_dry_run_offers_alternatives_then_new_plan_needs_approval():
+    world, llm, graph = start([
+        call("propose_plan", {"operations": [OUT]}),
+        call("search_assets", SEARCH, "c2"),
+        AIMessage("BAD is out. Free: CAM-001 (Sony A7 III). Which one?"),
+        call("propose_plan", {"operations": [ALT]}, "c3"),
+    ])
+    world.free = FREE
+
+    result = await graph.ainvoke(first_turn(REQUEST), THREAD)
+
+    assert "not available" in llm.seen[1][-1].content  # model saw the real reason
+    assert world.calls == ["propose_plan", "search_assets"]
+    assert "__interrupt__" not in result and world.executed == []
+    assert "CAM-001" in result["messages"][-1].content
+
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage("the A7 III")], "steps": 0, "pending": None}, THREAD
+    )
+
+    assert result["__interrupt__"][0].value["plan_id"] == "p2"  # still behind the card
+    assert world.executed == []
+    await graph.ainvoke(Command(resume="yes"), THREAD)
+    assert world.executed == ["p2"]
+
+
+async def test_no_alternatives_is_said_plainly():
+    world, _, graph = start([
+        call("propose_plan", {"operations": [OUT]}),
+        call("search_assets", SEARCH, "c2"),
+        AIMessage("BAD is out and no similar asset is free."),
+    ])
+
+    result = await graph.ainvoke(first_turn(REQUEST), THREAD)
+
+    assert world.plans == 1 and world.executed == []
+    assert "__interrupt__" not in result
+    assert "no similar asset" in result["messages"][-1].content
+
+
+async def test_model_that_reproposes_on_its_own_still_hits_the_gate():
+    world, _, graph = start([
+        call("propose_plan", {"operations": [OUT]}),
+        call("search_assets", SEARCH, "c2"),
+        call("propose_plan", {"operations": [ALT]}, "c3"),
+    ])
+    world.free = FREE
+
+    result = await graph.ainvoke(first_turn(REQUEST), THREAD)
+
+    assert result["__interrupt__"][0].value["plan_id"] == "p2"
+    assert world.executed == []
