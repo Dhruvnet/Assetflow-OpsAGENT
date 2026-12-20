@@ -92,7 +92,7 @@ def propose_plan(*, user, operations):
         expires_at=timezone.now() + PLAN_TTL,
     )
 
-def approve_plan(*, user, plan_id, ref=""):
+def approve_plan(*, user, plan_id, ref="", requested_by_ref=""):
     """Record approval by a user other than the creator. Safe to call twice."""
     with transaction.atomic():
         plan = OperationPlan.objects.select_for_update().filter(pk=plan_id).first()
@@ -100,6 +100,8 @@ def approve_plan(*, user, plan_id, ref=""):
             raise NotFound({"detail": "Plan does not exist."})
         if plan.creator_id == user.id:
             raise PermissionDenied({"detail": "The creator cannot approve its own plan."})
+        if requested_by_ref and requested_by_ref == ref:
+            raise PermissionDenied({"detail": "The requester cannot approve their own plan."})
         if plan.approved_at is not None:
             return plan  # already approved: keep the first approver
         if plan.status != OperationPlan.Status.PROPOSED:
@@ -109,9 +111,11 @@ def approve_plan(*, user, plan_id, ref=""):
         plan.approved_by = user
         plan.approved_at = timezone.now()
         plan.approval_ref = ref[:120]
-        plan.save(update_fields=["approved_by", "approved_at", "approval_ref"])
+        plan.requested_by_ref = requested_by_ref[:120]
+        plan.save(
+            update_fields=["approved_by", "approved_at", "approval_ref", "requested_by_ref"]
+        )
     return plan
-
 
 def _lock_rows(operations):
     """Lock every row the plan touches in one global order: assets, then employees."""

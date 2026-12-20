@@ -1,2 +1,3 @@
 users:
   U0CTRRE3FEZ: {name: "DS", can_request: true, can_approve: true}
+  U0CU06J6A4V: {name: "V", can_request: true, can_approve: false }

@@ -69,6 +69,7 @@ class OperationPlanApproveView(APIView):
             user=request.user,
             plan_id=plan_id,
             ref=str(body.get("approval_ref", "")),
+            requested_by_ref=str(body.get("requested_by_ref", "")),
         )
         return Response(
             {

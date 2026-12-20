@@ -8,8 +8,11 @@ from ops_agent.tests.test_graph import CODES, HANDOVER, call, start
 
 pytestmark = pytest.mark.anyio
 
-USERS = {"U1": {"can_request": True, "can_approve": True}, "U2": {"can_request": True}}
-
+USERS = {
+    "U1": {"can_request": True, "can_approve": True},
+    "U2": {"can_request": True},
+    "U3": {"can_request": True, "can_approve": True},
+}
 
 class FakeApprover:
     def __init__(self):
@@ -20,10 +23,10 @@ class FakeApprover:
         return {"ok": True}
 
 
-async def proposed(*more):
+async def proposed(*more, user=None):
     world, _, graph = start([call("propose_plan", {"operations": HANDOVER}), *more])
     session = Session(graph, FakeApprover(), USERS)
-    kind, plan = await session.turn("t", f"handover: {CODES}")
+    kind, plan = await session.turn("t", f"handover: {CODES}", user)
     assert kind == "pending"
     return world, session, plan["plan_id"]
 
@@ -85,3 +88,42 @@ async def test_follow_up_message_keeps_history():
 
     await session.turn("t", "a camera")
     assert await session.turn("t", "CAM-001") == ("final", "ok")
+    
+
+
+async def test_requester_cannot_approve_own_plan():
+    world, session, plan_id = await proposed(user="U1")
+
+    assert (await session.decide("t", plan_id, "approve", "U1"))[0] == "denied"
+    assert world.executed == [] and session.approver.posts == []
+    assert "t" in session.pending  # card still live for another admin
+
+
+async def test_other_admin_approves_and_requester_is_sent():
+    world, session, plan_id = await proposed(user="U1")
+
+    outcome, _ = await session.decide("t", plan_id, "approve", "U3")
+
+    assert outcome == "approved" and world.executed == [plan_id]
+    assert session.approver.posts == [
+        (f"plans/{plan_id}/approve/",
+         {"approval_ref": "slack:U3", "requested_by_ref": "slack:U1"})
+    ]
+
+
+async def test_requester_can_cancel_own_plan_without_can_approve():
+    world, session, plan_id = await proposed(user="U2")
+
+    outcome, text = await session.decide("t", plan_id, "reject", "U2")
+
+    assert outcome == "rejected" and text.startswith("Cancelled")
+    assert world.executed == []
+
+
+async def test_other_user_cannot_write_into_thread():
+    world, session, plan_id = await proposed(user="U1")
+
+    kind, text = await session.turn("t", "make it cheaper", "U3")
+
+    assert kind == "final" and text.startswith("Only the person")
+    assert session.pending["t"]["plan_id"] == plan_id

@@ -324,3 +324,33 @@ def test_cannot_approve_expired_rejected_or_unknown(api_client, approver_client,
     assert _approve(approver_client, expired).status_code == 409
     assert _approve(approver_client, rejected).status_code == 409
     assert _approve(approver_client, uuid.uuid4()).status_code == 404
+    
+
+
+def _approve_as(client, plan_id, ref, requested_by):
+    return client.post(
+        f"{URL}{plan_id}/approve/",
+        {"approval_ref": ref, "requested_by_ref": requested_by},
+        format="json",
+    )
+
+
+@pytest.mark.django_db
+def test_requester_cannot_approve_own_plan(api_client, approver_client, world):
+    plan_id = _propose(api_client, [_checkout_op()])
+
+    assert _approve_as(approver_client, plan_id, "slack:U1", "slack:U1").status_code == 403
+    assert OperationPlan.objects.get(pk=plan_id).approved_at is None
+    assert api_client.post(_exec_url(plan_id)).status_code == 409
+
+
+@pytest.mark.django_db
+def test_requester_ref_stored_and_blocked_after_other_approval(
+    api_client, approver_client, world
+):
+    plan_id = _propose(api_client, [_checkout_op()])
+
+    assert _approve_as(approver_client, plan_id, "slack:U2", "slack:U1").status_code == 200
+    assert OperationPlan.objects.get(pk=plan_id).requested_by_ref == "slack:U1"
+    # requester must not get a 200 just because someone else approved first
+    assert _approve_as(approver_client, plan_id, "slack:U1", "slack:U1").status_code == 403

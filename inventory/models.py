@@ -166,6 +166,8 @@ class OperationPlan(models.Model):
     approved_at = models.DateTimeField(null=True, blank=True)
     # Who the front-end says clicked, e.g. "slack:U123".
     approval_ref = models.CharField(max_length=120, blank=True)
+    # Who the front-end says asked for it, e.g. "slack:U123". A claim, not verified.
+    requested_by_ref = models.CharField(max_length=120, blank=True)
 
     class Meta:
         ordering = ["-created_at"]

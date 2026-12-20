@@ -15,16 +15,20 @@ log = logging.getLogger(__name__)
 class Session:
     def __init__(self, graph, approver, users):
         self.graph, self.approver, self.users = graph, approver, users
+        self.requesters = {}  # thread_id -> slack user id that started it
         self.pending = {}  # thread_id -> plan waiting for a button click
         self.locks = defaultdict(asyncio.Lock)
 
     def can(self, user_id, right):
         return bool(self.users.get(user_id, {}).get(right))
 
-    async def turn(self, thread_id, text):
+    async def turn(self, thread_id, text, user_id=None):
         """Returns ("pending", plan) or ("final", text)."""
         config = {"configurable": {"thread_id": thread_id}}
         async with self.locks[thread_id]:
+            owner = self.requesters.setdefault(thread_id, user_id)
+            if user_id != owner:
+                return "final", "Only the person who started this thread can change it. Start a new request."
             if thread_id in self.pending:
                 if text.strip().lower() in APPROVE | REJECT:  # only buttons decide
                     return "final", "Use the Approve or Reject button on the plan card."
@@ -45,7 +49,9 @@ class Session:
 
     async def decide(self, thread_id, plan_id, verdict, user_id):
         """verdict: "approve" or "reject". Returns (outcome, text)."""
-        if not self.can(user_id, "can_approve"):
+        requester = self.requesters.get(thread_id)
+        # the requester may always cancel their own plan
+        if not (verdict == "reject" and user_id == requester) and not self.can(user_id, "can_approve"):
             return "denied", "You are not allowed to approve or reject plans."
         config = {"configurable": {"thread_id": thread_id}}
         async with self.locks[thread_id]:
@@ -53,9 +59,14 @@ class Session:
             # an old card must never approve a newer plan
             if not plan or plan["plan_id"] != plan_id:
                 return "stale", "That plan is no longer pending."
+            if verdict == "approve" and user_id == requester:
+                return "denied", "You cannot approve your own request. Ask another admin."
             outcome, answer, reason = "rejected", "no", None
             if verdict == "approve":
-                res = await approve(self.approver, plan_id, f"slack:{user_id}")
+                res = await approve(
+                    self.approver, plan_id, f"slack:{user_id}",
+                    f"slack:{requester}" if requester else "",
+                )
                 if res["ok"]:
                     outcome, answer = "approved", "yes"
                 else:
@@ -64,3 +75,5 @@ class Session:
             del self.pending[thread_id]
             result = await self.graph.ainvoke(Command(resume=answer), config)
             return outcome, reason or result["messages"][-1].content
+        
+        

@@ -71,18 +71,22 @@ def build_app(token, session):
 
         if not session.can(user, "can_request"):
             return await reply("Not authorized.")
-        text = html.unescape(re.sub(r"^\s*<@[^>]+>", "", event.get("text", ""))).strip()
+        text = html.unescape(re.sub(r"<@[^>]+>", "", event.get("text", ""))).strip()
         if not text:
             return
         await reply("Working on it")
         thread_id = f"{channel}:{root}"
         active.setdefault(thread_id, user)
         try:
-            kind, out = await session.turn(thread_id, text)
+            kind, out = await session.turn(thread_id, text, user)
         except Exception as exc:
             return await reply(error_line(exc))
         if kind == "pending":
             await reply("Proposed plan", blocks=plan_blocks(thread_id, out))
+            approvers = [f"<@{u}>" for u in session.users
+                         if session.can(u, "can_approve") and u != user]
+            await reply(("Needs approval from " + " ".join(approvers)) if approvers
+                        else "No other approver is configured. This plan cannot be approved.")
         else:
             await reply(out)
 
