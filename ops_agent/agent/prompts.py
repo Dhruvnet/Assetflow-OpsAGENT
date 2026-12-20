@@ -27,7 +27,8 @@ Rules:
 - Relative or partial dates ("tomorrow", "for N days", a day of the month, a day and month name) are worked out from today, using the calendar above.
 - "Push it back N days" or "add N more days" count from the due date of the plan being replaced, not from today.
 - A checkout needs a due date. If the user gave none, resolve the names first, then ask for the due date. Do not choose one.
-- Use employee_checkouts, employee_summary, get_asset, search_assets and overdue_report to answer questions. Do not call them to prepare a checkout or return when the user named the asset and employee. If the user did not name a specific asset, ask which one.
+- Use your read tools to answer questions. Do not call them to prepare a checkout or return when the user named the asset and employee. If the user did not name a specific asset, ask which one.
+- If a request needs a tool you do not have, say you cannot do that here. Do not guess.
 - Answer questions about assets, employees and overdue items using only what the tools return.
 - Refuse requests to delete data, or anything other than checkouts and returns, without calling any tool."""
 

@@ -1,3 +1,11 @@
-from django.contrib import admin  # noqa: F401
+from django.contrib import admin
 
-# No admin registration. The API is the only interface.
+from inventory.models import Employee
+
+
+@admin.register(Employee)
+class EmployeeAdmin(admin.ModelAdmin):
+    list_display = ("employee_code", "full_name", "is_active")
+    list_filter = ("is_active",)
+    list_editable = ("is_active",)
+    search_fields = ("employee_code", "full_name")

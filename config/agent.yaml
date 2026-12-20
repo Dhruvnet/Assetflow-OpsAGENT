@@ -1,4 +1,4 @@
-backend: ollama_tuned        # hosted | ollama_base | ollama_tuned
+backend: hosted        # hosted | ollama_base | ollama_tuned
 role: admin            # admin | employee
 models:
   hosted: qwen/qwen3.8-27b
@@ -7,3 +7,6 @@ models:
 temperature: 0
 reasoning_effort: "none"   # hosted only: instruct mode, no thinking tokens (fair vs a 3B model)
 max_steps: 8
+report_channel: D0CTFQCJ5V5   # DS's DM with the bot. Empty turns the report off
+report_hour: 21               # IST, once a day
+

@@ -23,7 +23,7 @@ class CheckoutOp(BaseModel):
 
 class ReturnOp(BaseModel):
     op: Literal["return"]
-    asset_tag: str
+    asset_tag: str = Field(description="Tag of the asset coming back. The system finds the current holder; never ask the user for it.")
     condition_note: str = ""
     needs_maintenance: bool = False
 

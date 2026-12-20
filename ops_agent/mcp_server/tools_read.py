@@ -133,6 +133,14 @@ async def load_overdue(client):
     rows = result["data"]
     return {"ok": True, "total": len(rows), "overdue": rows[:MAX_LISTED]}
 
+async def load_employees(client, active_only=True):
+    params = {"is_active": "true"} if active_only else {}
+    result = await client.get("employees/", params=params)
+    if not result["ok"]:
+        return result
+    data = result["data"]
+    rows = [pick(r, EMPLOYEE_FIELDS) for r in data["results"] if not active_only or r.get("is_active", True)]
+    return {"ok": True, "total": data["count"], "employees": rows[:MAX_LISTED]}
 
 def register_asset_tools(mcp, client):
     """Tools both servers share. AssetFlow itself hides other holders from employees."""

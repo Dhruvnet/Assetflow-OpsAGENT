@@ -332,3 +332,16 @@ async def test_model_that_reproposes_on_its_own_still_hits_the_gate():
 
     assert result["__interrupt__"][0].value["plan_id"] == "p2"
     assert world.executed == []
+    
+async def test_graph_with_fewer_tools_still_plans_and_executes():
+    world = World()
+    keep = [t for t in world.tools() if t.name in {"resolve", "propose_plan", "execute_plan"}]
+    llm = ScriptedLLM(replies=[call("overdue_report", {}), call("propose_plan", {"operations": HANDOVER}, "c2")])
+    graph = build_graph(llm, keep, MemorySaver())
+
+    result = await graph.ainvoke(first_turn(), THREAD)
+
+    assert "overdue_report" not in world.calls
+    assert result["__interrupt__"][0].value["plan_id"] == "p1"
+    await graph.ainvoke(Command(resume="yes"), THREAD)
+    assert world.executed == ["p1"]

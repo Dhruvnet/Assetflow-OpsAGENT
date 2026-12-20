@@ -1,4 +1,16 @@
-users:
-  U0CTRRE3FEZ: {name: "Dhruv Sheth", can_request: true, can_approve: true}
-  U0CU06J6A4V: {name: "Ves P", can_request: true, can_approve: true}
+# users:
+#   U0CTRRE3FEZ: {name: "Dhruv Sheth", can_request: true, can_approve: true}
+#   U0CU06J6A4V: {name: "Ves P", can_request: true, can_approve: true}
 
+
+users:
+  U0CTRRE3FEZ:        # Dhruv Sheth, administrator
+    can_request: true
+    can_approve: true
+    receives_nudges: true
+    role: administrator   
+       
+  U0CU06J6A4V:        # VESP, manager 
+    can_request: true
+    can_approve: true
+    role: manager 

@@ -13,11 +13,12 @@ from langgraph.checkpoint.memory import MemorySaver
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 from datetime import datetime, timedelta, timezone
-from ops_agent.agent.graph import build_graph
+from ops_agent.agent.graph import as_dict, build_graph
 from ops_agent.agent.llm import get_llm
 from ops_agent.api_client import AssetFlowClient
 from ops_agent.settings import ROOT, Env, load_agent_config
 from ops_agent.slack_bot.session import Session
+from ops_agent.slack_bot.nudge import format_report, seconds_until
 
 log = logging.getLogger(__name__)
 LABELS = {"approved": "Approved", "rejected": "Rejected", "failed": "Not approved, clicked"}
@@ -57,10 +58,31 @@ def plan_blocks(thread_id, plan):
             {"type": "actions", "elements": buttons}]
 
 
-def build_app(token, session):
+async def report_loop(client, fetch, channel, hour):
+    # shortcut: a run is missed if the bot is down or the host asleep at that hour
+    while True:
+        await asyncio.sleep(seconds_until(datetime.now(LOCAL), hour))
+        try:
+            text = format_report(await fetch(), datetime.now(LOCAL).strftime("%a %d %b %Y"))
+            if text:
+                await client.chat_postMessage(channel=channel, text=text)
+        except Exception:
+            log.exception("overdue report failed")
+        await asyncio.sleep(60)  # never fire twice in the same minute
+
+MANAGER_TOOLS = {"resolve", "search_assets", "get_asset", "employee_checkouts", "propose_plan", "execute_plan"}
+
+
+def build_app(token, sessions, users):
     app = AsyncApp(token=token)
     
     active = {}  # thread_id -> user who started it; only they can follow up untagged
+    
+    owner = {}  # thread_id -> role whose tools the thread uses
+
+    def role_of(user):
+        rights = users.get(user) or {}
+        return rights.get("role", "manager") if rights.get("can_request") else None
 
     async def handle(event, client):
         channel, user = event["channel"], event.get("user")
@@ -69,16 +91,19 @@ def build_app(token, session):
         async def reply(text, **extra):
             await client.chat_postMessage(channel=channel, thread_ts=root, text=text, **extra)
 
-        if not session.can(user, "can_request"):
+        role = role_of(user)
+        if role is None:
             return await reply("Not authorized.")
         text = html.unescape(re.sub(r"^\s*<@[^>]+>", "", event.get("text", ""))).strip()
         if not text:
             return
-        await reply("Working on it")
         thread_id = f"{channel}:{root}"
+        if owner.setdefault(thread_id, role) != role:
+            return await reply("This thread runs with different permissions. Start a new thread.")
+        await reply("Working on it")
         active.setdefault(thread_id, user)
         try:
-            kind, out = await session.turn(thread_id, text)
+            kind, out = await sessions[role].turn(thread_id, text)
         except Exception as exc:
             return await reply(error_line(exc))
         if kind == "pending":
@@ -110,7 +135,7 @@ def build_app(token, session):
         user, value = body["user"]["id"], json.loads(action["value"])
         root = card.get("thread_ts") or card["ts"]
         try:
-            outcome, out = await session.decide(
+            outcome, out = await sessions[owner.get(value["t"], "manager")].decide(
                 value["t"], value["p"], action["action_id"].removeprefix("plan_"), user
             )
         except Exception as exc:
@@ -121,17 +146,17 @@ def build_app(token, session):
             await client.chat_update(
                 channel=channel, ts=card["ts"], text=LABELS[outcome], blocks=[card["blocks"][0], note]
             )
-        await client.chat_postMessage(channel=channel, thread_ts=root, text=out)
-
+        await client.chat_postMessage(channel=channel, thread_ts=root, text=out)    
     return app
 
 
 async def main():
     logging.basicConfig(level=logging.WARNING)
+    logging.getLogger("ops_agent").setLevel(logging.INFO)  # shows timings from graph.py
     env = Env()
     if not (env.slack_bot_token and env.slack_app_token):
         raise SystemExit("SLACK_BOT_TOKEN and SLACK_APP_TOKEN must be set in .env")
-    config = {**load_agent_config(), "backend": "hosted", "role": "admin"}
+    config = {**load_agent_config(), "role": "admin"}  # bot only starts the admin MCP server
     users = yaml.safe_load((ROOT / "config" / "slack_users.yaml").read_text(encoding="utf-8"))["users"]
     approver = AssetFlowClient(
         env.assetflow_base_url, env.assetflow_approver_username, env.assetflow_approver_password
@@ -143,11 +168,25 @@ async def main():
     async with mcp.session("admin") as server:
         tools = await load_mcp_tools(server)
         print([t.name for t in tools])
-        graph = build_graph(
-            get_llm(config, env), tools, MemorySaver(),
-            max_steps=config["max_steps"],
-        )
-        app = build_app(env.slack_bot_token, Session(graph, approver, users))
+        llm = get_llm(config, env)
+        sessions = {
+            role: Session(build_graph(llm, role_tools, MemorySaver(), max_steps=config["max_steps"]), approver, users)
+            for role, role_tools in (
+                ("administrator", tools),
+                ("manager", [t for t in tools if t.name in MANAGER_TOOLS]),
+            )
+        }
+        # session = sessions["administrator"]  # the nudge or report code below uses it
+        app = build_app(env.slack_bot_token, sessions, users)
+        if config.get("report_channel"):
+            overdue = next(t for t in tools if t.name == "overdue_report")
+
+            async def fetch():
+                return as_dict(await overdue.ainvoke({}))
+
+            report_task = asyncio.create_task(  # noqa: F841 keep a reference
+                report_loop(app.client, fetch, config["report_channel"], config.get("report_hour", 10))
+            )
         await AsyncSocketModeHandler(app, env.slack_app_token).start_async()
 
 

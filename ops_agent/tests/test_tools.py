@@ -5,6 +5,7 @@ from ops_agent.mcp_server.tools_plan import dry_run_plan, run_plan
 from ops_agent.mcp_server.tools_read import (
     load_asset,
     load_checkouts,
+    load_employees,
     load_summary,
     resolve_names,
 )
@@ -145,7 +146,15 @@ async def test_path_values_are_quoted():
 
     await load_summary(client, "EMP001/../x")  # KeyError if the slash were not quoted
 
+async def test_list_employees_hides_inactive_and_reports_total():
+    gone = {**riya("EMP009", "Gone"), "is_active": False}
+    client = FakeClient({("GET", "employees/"): lambda p: page([riya("EMP001", "Sharma"), gone])})
 
+    out = await load_employees(client)
+
+    assert [e["employee_code"] for e in out["employees"]] == ["EMP001"]
+    assert out["total"] == 2  # the API's count, which may include inactive staff
+    
 # ---- plan tools ----------------------------------------------------
 
 
@@ -182,6 +191,7 @@ async def test_admin_server_tools_and_operation_limit():
     assert {t.name for t in tools} == {
         "resolve", "search_assets", "get_asset", "employee_summary",
         "employee_checkouts", "overdue_report", "propose_plan", "execute_plan",
+        "list_employees",
     }
     schema = next(t for t in tools if t.name == "propose_plan").inputSchema
     assert schema["properties"]["operations"]["maxItems"] == 6

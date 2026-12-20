@@ -8,6 +8,7 @@ from ops_agent.mcp_server.schemas import MAX_OPERATIONS, Operation
 from ops_agent.mcp_server.tools_plan import dry_run_plan, run_plan
 from ops_agent.mcp_server.tools_read import (
     load_checkouts,
+    load_employees,
     load_overdue,
     load_summary,
     register_asset_tools,
@@ -37,7 +38,12 @@ def build_server(client):
     async def employee_checkouts(employee_code: str) -> dict:
         """An employee's checkouts, current ones first."""
         return await load_checkouts(client, employee_code)
-
+    
+    @mcp.tool()
+    async def list_employees(active_only: bool = True) -> dict:
+        """List employees (first 20 and the total), active ones by default. For questions about everyone."""
+        return await load_employees(client, active_only)
+    
     @mcp.tool()
     async def overdue_report() -> dict:
         """All checkouts that are past their due date."""
