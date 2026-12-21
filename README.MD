@@ -35,7 +35,7 @@ Animated_walkthrough.mp4
 
 ## Demo
 
-[![Watch the AssetFlow + Ops Agent demo](data/assetflow_preview.jpg)](Animated_walkthrough.mp4)
+[![Watch the AssetFlow + Ops Agent demo](data/assetflow_preview.jpg)](https://github.com/user-attachments/assets/29b5866c-e8a8-4ef0-b345-b043475b3c6c)
 
 _Click the preview to watch the 22-second demo._
 
