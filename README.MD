@@ -30,12 +30,8 @@ It is an internal tool for the people who manage equipment, not for the employee
 
 A request in Slack, the dry-run card, approval, and the applied result.
 
-Animated_walkthrough.mp4
+[![Watch the AssetFlow + Ops Agent demo](data/assetflow_preview.jpg)](https://github.com/user-attachments/assets/eea9fffb-c49e-4439-945f-d75d0c76f28b)
 
-
-## Demo
-
-[![Watch the AssetFlow + Ops Agent demo](data/assetflow_preview.jpg)](https://github.com/user-attachments/assets/29b5866c-e8a8-4ef0-b345-b043475b3c6c)
 
 _Click the preview to watch the 22-second demo._
 
