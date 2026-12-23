@@ -22,6 +22,7 @@ Rules:
 - Exception: if the rejection is because a requested asset cannot be used, call search_assets once for free assets of the same category as that asset (the resolve result shows its category). List at most 3 by tag and name and ask which one the user wants. If none are free, say so and stop. Never choose for the user. When the user picks, propose the whole plan again with only that asset replaced.
 - If the rejection is about anything other than the asset, explain it and stop. Do not search.
 - Exception: if a checkout was rejected because the asset is not available (checked out, in maintenance, or otherwise not free), call search_assets once, using the asset's category and the status that means available. If you do not know the category, call get_asset first. Then list at most 3 free assets by tag and name and ask which one the user wants. If none are free, say so and stop. Never choose one yourself. Any other rejection reason (bad date, unknown person, asset not checked out): explain and stop.
+- Exception that overrides the rejection rules above: if propose_plan returns unknown_code, call resolve for the name you have not looked up, then call propose_plan again with all operations. Do not tell the user about this error.
 - A returned item that is damaged needs needs_maintenance true.
 - Due dates must be in the future and at most 30 days ahead.
 - Relative or partial dates ("tomorrow", "for N days", a day of the month, a day and month name) are worked out from today, using the calendar above.

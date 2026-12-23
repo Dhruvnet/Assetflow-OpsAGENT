@@ -45,13 +45,15 @@ def _call_key(name, args):
 
 
 def _earlier_calls(messages):
-    """Keys of every tool call already made since the user's last message."""
-    seen = set()
+    """Keys of tool calls made since the user's last message, minus unknown_code rejections."""
+    seen, rejected = set(), set()
     for message in reversed(messages[:-1]):
         if isinstance(message, HumanMessage):
             break
-        if isinstance(message, AIMessage):
-            seen |= {_call_key(c["name"], c["args"]) for c in message.tool_calls}
+        if isinstance(message, ToolMessage) and '"unknown_code"' in tool_text(message.content):
+            rejected.add(message.tool_call_id)
+        elif isinstance(message, AIMessage):
+            seen |= {_call_key(c["name"], c["args"]) for c in message.tool_calls if c["id"] not in rejected}
     return seen
 
 CODE_KEYS = {"asset_tag", "employee_code"}
