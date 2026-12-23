@@ -1,4 +1,4 @@
-﻿import argparse
+import argparse
 import asyncio
 import datetime
 import hashlib
@@ -19,7 +19,7 @@ from langgraph.types import Command
 # generate.py checks ASSETFLOW_FIXED_NOW and runs django.setup() on import
 # shortcut: reseed/snapshot/probe imported from generate.py instead of a shared module.
 from ops_agent.data.generate import TODAY, probe, reseed, snapshot  # isort: skip
-from ops_agent.agent.graph import APPROVE, FEEDBACK_PREFIX, GIVE_UP_REPLY, build_graph  # noqa: E402
+from ops_agent.agent.graph import APPROVE, FEEDBACK_PREFIX, GIVE_UP_REPLY, MANAGER_TOOLS, build_graph  # noqa: E402
 from ops_agent.agent.llm import STATS, get_llm  # noqa: E402
 from ops_agent.agent.prompts import system_prompt  # noqa: E402
 from ops_agent.api_client import AssetFlowClient  # noqa: E402
@@ -66,7 +66,8 @@ async def drive(graph, rec, approver):
     users = [m["content"] for m in rec["messages"] if m["role"] == "user"]
     feedback = [u.removeprefix(FEEDBACK_PREFIX) for u in users[1:]]
     thread = {"configurable": {"thread_id": rec["id"]}, "recursion_limit": 50}
-    start = [SystemMessage(system_prompt(TODAY)), HumanMessage(users[0])]
+    system = rec["messages"][0]["content"] if os.getenv("EVAL_CASE_PROMPT") else system_prompt(TODAY)
+    start = [SystemMessage(system), HumanMessage(users[0])]
     result = await graph.ainvoke({"messages": start, "steps": 0, "pending": None}, thread)
     asks = 0
     while "__interrupt__" in result:
@@ -162,7 +163,8 @@ async def main(args):
     async with mcp.session(role) as session:
         tools = await load_mcp_tools(session)
         for rec in todo:
-            row = await run_case(rec, make_llm, tools, config["max_steps"], args.backend, approver)
+            allowed = [t for t in tools if t.name in MANAGER_TOOLS] if rec["template_id"].startswith("mgr_") else tools
+            row = await run_case(rec, make_llm, allowed, config["max_steps"], args.backend, approver)
             with out.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row, default=str) + "\n")
             good = row["state_ok"] and not row["error"] and not row.get("gave_up")

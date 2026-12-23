@@ -9,28 +9,26 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from ops_agent.agent.graph import FEEDBACK_PREFIX
+from ops_agent.agent.graph import FEEDBACK_PREFIX, MANAGER_TOOLS
 from ops_agent.data import noise
 from ops_agent.data import templates as T
 
 DATA = Path(__file__).resolve().parents[2] / "data"
-CACHE = DATA / "para_cache.jsonl"
-OUT = DATA / "processed"
+OUT = DATA / "processed" / "v2"
+CACHE = OUT / "para_cache_v2.jsonl"
+
+
+TEST_IDS = {"read_overdue", "read_status_category", "write_checkout_question", "write_return_ok_note",
+            "rp_give_the", "rp_borrow", "ho_return_two_checkouts", "ho_two_returns_one_checkout",
+            "rev_employee", "violation_inactive", "violation_not_found", "clarify_bare_category",
+            "scope_unsupported", "test_ho_desk_log", "mgr_test_blocked"}
+VAL_IDS = {"read_search_text", "write_checkout_reason", "rp_tag_variant", "ho_one_person_three",
+           "rev_drop_item", "violation_past_due", "clarify_employee_ambiguous", "scope_chitchat"}
 
 
 def split_templates(templates, seed=42):
-    """{template_id: split}. Stratified: every category gets ~20% test, ~10% val, at least 1 each."""
-    by_category = defaultdict(list)
-    for tpl in templates:
-        by_category[tpl.category].append(tpl.id)
-    rng, out = random.Random(seed), {}
-    for category in sorted(by_category):
-        ids = sorted(by_category[category])
-        rng.shuffle(ids)
-        n_test, n_val = max(1, round(len(ids) * 0.2)), max(1, round(len(ids) * 0.1))
-        for i, tid in enumerate(ids):
-            out[tid] = "test" if i < n_test else "val" if i < n_test + n_val else "train"
-    return out
+    """{template_id: split}. Pinned, so new templates always go to train."""
+    return {t.id: "test" if t.id in TEST_IDS else "val" if t.id in VAL_IDS else "train" for t in templates}
 
 
 def load_raw():
@@ -109,6 +107,8 @@ def to_chat(row, tools):
                 {"type": "function", "function": call} for call in message["tool_calls"]]}
         messages.append(message)
     keep = ("id", "template_id", "category", "today", "outcome", "expected_state", "facts")
+    if row["template_id"].startswith("mgr_"):
+        tools = [t for t in tools if t["function"]["name"] in MANAGER_TOOLS]
     return {**{k: row[k] for k in keep}, "messages": messages, "tools": tools}
 
 

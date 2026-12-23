@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
 from datetime import datetime, timedelta, timezone
-from ops_agent.agent.graph import as_dict, build_graph
+from ops_agent.agent.graph import MANAGER_TOOLS, as_dict, build_graph
 from ops_agent.agent.llm import get_llm
 from ops_agent.api_client import AssetFlowClient
 from ops_agent.settings import ROOT, Env, load_agent_config
@@ -70,7 +70,6 @@ async def report_loop(client, fetch, channel, hour):
             log.exception("overdue report failed")
         await asyncio.sleep(60)  # never fire twice in the same minute
 
-MANAGER_TOOLS = {"resolve", "search_assets", "get_asset", "employee_checkouts", "propose_plan", "execute_plan"}
 
 
 def build_app(token, sessions, users):

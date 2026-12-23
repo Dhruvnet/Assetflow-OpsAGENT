@@ -16,6 +16,7 @@ LIMIT_REPLY = "I could not finish this within the step limit. Please rephrase or
 GIVE_UP_REPLY = "I could not form a valid tool call for that. Please rephrase the request."
 BAD_CALL_NOTE = "Your last tool call was malformed. Call the tool again with arguments that match its schema."
 FEEDBACK_PREFIX = "The previous plan was not approved and is discarded. The user says: "
+MANAGER_TOOLS = {"resolve", "search_assets", "get_asset", "employee_checkouts", "propose_plan", "execute_plan"}
 
 def tool_text(content):
     """MCP adapter tools return a list of content blocks; the servers put JSON in the text."""

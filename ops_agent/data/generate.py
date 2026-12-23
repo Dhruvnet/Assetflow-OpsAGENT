@@ -26,17 +26,19 @@ from inventory.models import Asset, CheckOut  # noqa: E402
 from ops_agent.agent.graph import FEEDBACK_PREFIX, _codes_in  # noqa: E402
 from ops_agent.agent.prompts import system_prompt  # noqa: E402
 from ops_agent.api_client import AssetFlowClient  # noqa: E402
+from ops_agent.approval import approve  # noqa: E402
 from ops_agent.data import entities as E  # noqa: E402
 from ops_agent.data import noise  # noqa: E402
 from ops_agent.data import templates as T  # noqa: E402
 from ops_agent.mcp_server.tools_plan import dry_run_plan, run_plan  # noqa: E402
 from ops_agent.mcp_server.tools_read import (  # noqa: E402
-    load_asset, load_checkouts, load_overdue, load_summary, query_assets, resolve_names,
+    load_asset, load_checkouts, load_employees, load_overdue, load_summary, query_assets, resolve_names,
 )
 from ops_agent.settings import Env  # noqa: E402
 
 TODAY = date.fromisoformat(FIXED[:10])
-OUT = Path(__file__).resolve().parents[2] / "data" / "raw"
+OUT = Path(__file__).resolve().parents[2] / "data" / "processed" / "v2"
+NO_TOOL = "I can't do that here."
 REFUSAL = "I can only check assets out, return them, and answer questions about them. I can't do that."
 
 TOOLS = {
@@ -45,6 +47,7 @@ TOOLS = {
     "employee_checkouts": lambda c, a: load_checkouts(c, a["employee_code"]),
     "employee_summary": lambda c, a: load_summary(c, a["employee_code"]),
     "search_assets": lambda c, a: query_assets(c, a.get("query"), a.get("status"), a.get("category")),
+    "list_employees": lambda c, a: load_employees(c, a.get("active_only", True)),
     "overdue_report": lambda c, a: load_overdue(c),
     "propose_plan": lambda c, a: dry_run_plan(c, a["operations"]),
 }
@@ -77,6 +80,8 @@ async def reseed():
 async def probe(client):
     """The server clock must equal TODAY, or every gold date is wrong."""
     result = await dry_run_plan(client, [T.ret("CAM-001")])
+    if not result.get("ok"):
+        sys.exit(f"Probe request failed: {result}")
     stamp = str(result.get("expires_at", ""))
     if not stamp.startswith(str(TODAY)):
         sys.exit(f"Server clock mismatch: plan expires {stamp!r}, wanted {TODAY}. "
@@ -181,9 +186,12 @@ def judge(tid, case, calls):
     return None
 
 
-async def execute_and_compare(client, case, calls):
+async def execute_and_compare(client, approver, case, calls):
     plan_id = [r for n, _, r in calls if n == "propose_plan"][-1]["plan_id"]
     try:
+        ok = await approve(approver, plan_id, "datagen:auto")
+        if not ok["ok"]:
+            return f"approve failed: {ok.get('detail')}"
         done = await run_plan(client, plan_id)
         if not done.get("ok") or done.get("status") != "EXECUTED":
             return f"execute failed: {json.dumps(done, default=str)[:200]}"
@@ -231,13 +239,34 @@ def explain_text(calls):
     return f"I can't apply operation {item['index'] + 1}: {reason} Nothing was changed. Tell me what you'd like to do instead."
 
 
+def answer_text(calls):
+    def line(row):
+        return ", ".join(
+            f"{k.replace('_', ' ')}: {line(v) if isinstance(v, dict) else v}"
+            for k, v in row.items() if k != "ok" and v not in (None, "")
+        )
+
+    result = calls[-1][2]
+    rows = next((v for v in result.values() if isinstance(v, list)), None)
+    if rows is None:
+        return line(result)
+    if not rows:
+        return "Nothing found."
+    text = "\n".join(f"- {line(r)}" for r in rows)
+    if result.get("total", 0) > len(rows):
+        text += f"\nShowing {len(rows)} of {result['total']}."
+    return text
+
+
 def final_text(tid, case, calls):
     if case.outcome == "refuse":
-        return REFUSAL
+        return NO_TOOL if tid.startswith("mgr_") else REFUSAL
     if case.outcome == "ask":
         return ask_text(tid, calls)
     if case.outcome == "explain":
         return explain_text(calls)
+    if case.outcome == "answer":
+        return answer_text(calls)
     return None
 
 
@@ -245,6 +274,7 @@ def final_text(tid, case, calls):
 async def main(per_template, only):
     env = Env()
     client = AssetFlowClient(env.assetflow_base_url, env.assetflow_username, env.assetflow_password)
+    approver = AssetFlowClient(env.assetflow_base_url, env.assetflow_approver_username, env.assetflow_approver_password)
     system = system_prompt(TODAY)
     await reseed()
     await probe(client)
@@ -268,7 +298,7 @@ async def main(per_template, only):
             messages, calls, why = await replay(client, case, system)
             why = why or judge(tpl.id, case, calls)
             if not why and case.outcome == "plan":
-                why = await execute_and_compare(client, case, calls)
+                why = await execute_and_compare(client, approver, case, calls)
             if why:
                 drops.append({"template_id": tpl.id, "seed": seed, "reason": why, "steps": case.steps})
                 stats[tpl.id, "dropped"] += 1
@@ -289,6 +319,7 @@ async def main(per_template, only):
     (OUT / f"{TODAY}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in kept), encoding="utf-8")
     (OUT / f"drops_{TODAY}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in drops), encoding="utf-8")
     await client.aclose()
+    await approver.aclose()
 
     print(f"{TODAY}: kept {len(kept)}, dropped {len(drops)}")
     for tpl in T.TEMPLATES:
