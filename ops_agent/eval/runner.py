@@ -178,7 +178,7 @@ async def main(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--cases", required=True, help="JSONL with id, template_id, category, today, outcome, messages, expected_state")
-    p.add_argument("--backend", default="hosted", choices=["hosted", "ollama_base", "ollama_tuned", "scripted"])
+    p.add_argument("--backend", default="hosted", choices=["hosted", "ollama_base", "ollama_tuned", "vllm_tuned", "scripted"])
     p.add_argument("--limit", type=int)
     p.add_argument("--id")
     p.add_argument("--out", required=True)

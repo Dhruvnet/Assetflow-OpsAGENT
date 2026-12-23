@@ -1,0 +1,1 @@
+{"commit": "b3797db1047dfcf00bec07deb57a9f449c3fcadc", "backend": "vllm_tuned", "model": "assetflow", "reasoning_effort": "none", "temperature": 0, "today": "2026-12-14", "cases_sha256": "c2c5110a9f8998d6a2500c6551415c901cf51aba4eea0fd7b1c9eb213e8905bc", "started": "2026-12-23T13:12:22.444314"}

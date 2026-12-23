@@ -322,24 +322,16 @@ Checkout runs inside one `transaction.atomic()` block. `select_for_update()` loc
 
 ## Evaluation
 
-A QLoRA fine-tuned Qwen 2.5 3B was compared with a hosted open-weight model on 78 execution-based cases.
+A QLoRA fine-tuned Qwen 2.5 3B was compared with a hosted Qwen 3.8 27B on 78 execution-based cases.
 
-| Model | Passed |
-|---|---|
-| Hosted | 70/78 (90%) |
-| Fine-tuned 3B | 48/78 (62%) |
+| Run | Hosted | Fine-tuned 3B |
+|---|---|---|
+| Ollama (original) | 70/78 (90%) | 48/78 (62%) |
+| vLLM on T4 | 71/78 (91%) | 55/78 (71%) |
 
-**The fine-tuned model lost, and it is not safe to run unattended.**
+The fine-tuned model is behind in both runs and is not safe to run unattended. The runs used different prompts and precision, so the gain is not credited to vLLM. The cases cover only 13 templates.
 
-Read the numbers with these limits:
-
-- The 78 cases come from 13 held-out templates with about 6 near-duplicates each, so the effective sample is about 13. No significance is claimed.
-- Evaluation used the same employees and assets as training.
-- The two local exports used different quantisation (Q8_0 and Q4_K_M).
-- The eval is frozen at tag `eval-v2-freeze`. The agent prompt and tool list have changed since, so `main` is a different agent.
-- Recovery, roles and the daily report are not covered.
-
-Details: [data/summary_v2.md](data/summary_v2.md). Recorded runs: `data/eval_v2/runs/`.
+Details and limitations: [data/summary_v2.md](data/summary_v2.md).
 
 The Qwen base model is under the Qwen Research License (non-commercial).
 

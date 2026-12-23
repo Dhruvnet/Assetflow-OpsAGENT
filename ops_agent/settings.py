@@ -21,6 +21,8 @@ class Env(BaseSettings):
     assetflow_approver_username: str = ""
     assetflow_approver_password: str = ""
     ollama_host: str = "http://localhost:11434"
+    vllm_base_url: str = ""
+    vllm_api_key: str = ""
     slack_bot_token: str = ""
     slack_app_token: str = ""
 

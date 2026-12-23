@@ -84,43 +84,26 @@ class RawQwenChat(BaseChatModel):
 
     def bind_tools(self, tools, **kwargs):
         return self.model_copy(update={"tools": [_tool_spec(t) for t in tools]})
-
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
-        prompt = _tok(self.tokenizer_id).apply_chat_template(
-            _to_dicts(messages),
-            tools=self.tools or None,
-            tokenize=False,
-            add_generation_prompt=True,
-        )
-        # print(f"[sending {len(prompt)} chars to Ollama]", flush=True)  # TEMP
-        # with open("prompts_dump.txt", "a", encoding="utf-8") as f:  # TEMP
-            # f.write("\n=====CALL=====\n" + prompt)
+      
+    def _complete(self, prompt):
         r = requests.post(
             f"{self.base_url}/api/generate",
-            json={
-                "model": self.model,
-                "prompt": prompt,
-                "raw": True,
-                "keep_alive": "30m",
-                "stream": False,
-                "options": {
-                    "temperature": self.temperature,
-                    "num_ctx": self.num_ctx,
-                    "num_predict": self.num_predict,
-                },
-            },
+            json={"model": self.model, "prompt": prompt, "raw": True, "keep_alive": "30m", "stream": False,
+                  "options": {"temperature": self.temperature, "num_ctx": self.num_ctx,
+                              "num_predict": self.num_predict}},
             timeout=600,
         )
         r.raise_for_status()
         j = r.json()
-        text = j["response"]
-        # print(  # TEMP
-        #     f"\n[ollama] prompt {j.get('prompt_eval_count')} tok in "
-        #     f"{j.get('prompt_eval_duration', 0) / 1e9:.0f}s | "
-        #     f"out {j.get('eval_count')} tok in {j.get('eval_duration', 0) / 1e9:.0f}s",
-        #     flush=True,
-        # )
-        # print("[RAW MODEL OUTPUT]", text, "\n", flush=True)  # TEMP
+        keys = ("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration")
+        return j["response"], {k: j.get(k) for k in keys}
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        prompt = _tok(self.tokenizer_id).apply_chat_template(
+            _to_dicts(messages), tools=self.tools or None,
+            tokenize=False, add_generation_prompt=True,
+        )
+        text, timing = self._complete(prompt)
 
         calls, invalid = [], []
         for blob in _TOOL_CALL_RE.findall(text):
@@ -144,10 +127,25 @@ class RawQwenChat(BaseChatModel):
         STATS["calls"] += 1
         STATS["invalid"] += bool(invalid)
         content = "" if (calls or invalid) else text.strip()
-        timing = {k: j.get(k) for k in ("prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration")}
         msg = AIMessage(content=content, tool_calls=calls, invalid_tool_calls=invalid,
                         response_metadata=timing)
         return ChatResult(generations=[ChatGeneration(message=msg)])
+
+class RawQwenVLLM(RawQwenChat):
+    api_key: str
+
+    def _complete(self, prompt):
+        r = requests.post(
+            f"{self.base_url}/v1/completions",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            json={"model": self.model, "prompt": prompt, "temperature": self.temperature,
+                  "max_tokens": self.num_predict},
+            timeout=600,
+        )
+        r.raise_for_status()
+        j = r.json()
+        return j["choices"][0]["text"], j["usage"]
+    
     
 
 def get_llm(config, env):
@@ -166,4 +164,7 @@ def get_llm(config, env):
         )
     if backend in ("ollama_base", "ollama_tuned"):
         return RawQwenChat(model=model, temperature=config["temperature"], num_ctx=8192)
+    if backend == "vllm_tuned":
+        return RawQwenVLLM(model=model, temperature=config["temperature"],
+                           base_url=env.vllm_base_url, api_key=env.vllm_api_key)
     raise ValueError(f"Unknown backend {backend!r}")

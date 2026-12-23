@@ -4,6 +4,7 @@ models:
   hosted: qwen/qwen3.8-27b
   ollama_base: qwen2.5:3b-instruct
   ollama_tuned: opsagent
+  vllm_tuned: assetflow
 temperature: 0
 reasoning_effort: "none"   # hosted only: instruct mode, no thinking tokens (fair vs a 3B model)
 max_steps: 8
