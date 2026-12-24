@@ -1,10 +1,12 @@
 """Rewrite train/val user turns with the hosted model. Protected spans never reach the model.
 
-Safe to stop and rerun: finished turns are cached in data/para_cache.jsonl.
+Safe to stop and rerun: finished turns are cached in data/processed/v2/para_cache_v2.jsonl.
+Set PARA_MODEL to use another Groq model (each model has its own daily limit).
 """
 import argparse
 import difflib
 import json
+import os
 import re
 import sys
 import time
@@ -29,6 +31,7 @@ PATTERNS = [
     r"\b(?:first|second|third)\b",
 ]
 NAMES = {part.lower() for e in E.EMPLOYEES for part in e.name.split()}
+PATTERNS.append(rf"\b(?:{'|'.join(map(re.escape, NAMES))})\b")
 PROMPT = """Rewrite the message below 3 different ways, as a busy staff member typing to an equipment assistant.
 Tokens are fixed values: <PERSONn> is a person, <ITEMn> is equipment, <WHENn> is a date or duration,
 <NOTEn> is the condition of the item next to it, <VALUEn> is any other fixed word.
@@ -41,6 +44,7 @@ Rules:
 Reply with only a JSON array of 3 strings.
 
 Message: """
+
 
 def spans(text, values):
     """Non-overlapping (start, end) ranges to protect: given values, codes, dates, typo'd day words."""
@@ -59,6 +63,8 @@ def kind_of(value, kinds):
     low = value.lower()
     if low in kinds:
         return kinds[low]
+    if low in NAMES:
+        return "PERSON"
     if re.match(r"emp[\s-]?\d", low):
         return "PERSON"
     if re.match(r"(?:cam|lap|sen|veh)[\s-]?\d", low):
@@ -77,6 +83,7 @@ def mask(text, kinds):
         last = end
     return "".join(parts) + text[last:], originals
 
+RESERVE = re.compile(r"\b(?:reserv\w*|book(?:ed|ing)?|aside|hold)\b", re.I)
 
 def restore(variant, masked, originals):
     """The variant with real values put back, or None if it broke a rule."""
@@ -84,6 +91,8 @@ def restore(variant, masked, originals):
     if re.findall(r"<[A-Z]+\d+>", variant) != tokens:
         return None
     rest = re.sub(r"<[A-Z]+\d+>", " ", variant)
+    if RESERVE.search(rest) and not RESERVE.search(masked):
+        return None
     if spans(rest, []) or NAMES & set(re.findall(r"[a-z]+", rest.lower())):
         return None
     for token, value in zip(tokens, originals):
@@ -107,21 +116,26 @@ def protected_values(row):
 
 
 def ask_model(http, model, effort, masked):
+    # gpt-oss spends output tokens on reasoning, so it needs extra room
+    extra = 500 if "gpt-oss" in model else 0
     body = {"model": model, "temperature": 0.7, "reasoning_effort": effort,
-            # sized to the message: 3 rewrites fit, and it stays under the 1000 output tokens/min limit
-            "max_completion_tokens": min(900, len(masked) + 100),
+            "max_completion_tokens": min(900, len(masked) + 100 + extra),
             "messages": [{"role": "user", "content": PROMPT + masked}]}
+    unusable = 0
     for attempt in range(6):
-        time.sleep(body["max_completion_tokens"] / 15)  # 15 tokens/s = 900 a minute, under the 1000 limit
+        time.sleep(body["max_completion_tokens"] / 15)  # stay under the free per-minute limits
         response = http.post(URL, json=body)
         if response.status_code == 200:
-            content = response.json()["choices"][0]["message"]["content"]
+            content = response.json()["choices"][0]["message"]["content"] or ""
             try:
                 items = json.loads(content[content.index("["):content.rindex("]") + 1])
                 return [v for v in items if isinstance(v, str)]
             except ValueError:
-                print(f"  unusable reply, keeping original only: {content[:150]!r}", flush=True)
-                return []
+                unusable += 1
+                print(f"  unusable reply: {content[:150]!r}", flush=True)
+                if unusable == 2:  # each retry costs one of the daily requests
+                    return []
+                continue
         if response.status_code == 429:
             wait = float(response.headers.get("retry-after", 30))
             if wait > 300:
@@ -137,7 +151,8 @@ def ask_model(http, model, effort, masked):
 
 def main(limit):
     cfg = load_agent_config()
-    model, effort = cfg["models"]["hosted"], cfg.get("reasoning_effort", "none")
+    model = os.getenv("PARA_MODEL") or cfg["models"]["hosted"]
+    effort = "low" if "gpt-oss" in model else cfg.get("reasoning_effort", "none")
     split_of, cache = B.split_templates(T.TEMPLATES), B.load_cache()
     todo = []
     for row in B.load_raw():
@@ -146,6 +161,8 @@ def main(limit):
                 key = B.cache_key(row, index, text)
                 if key not in cache:
                     todo.append((key, row, text))
+    # spend the daily limit on the weakest categories first
+    todo.sort(key=lambda t: t[1]["category"] not in ("handover", "resolve_plan"))
     print(f"{len(todo)} turns to paraphrase with {model}")
     B.CACHE.parent.mkdir(parents=True, exist_ok=True)
     headers = {"Authorization": f"Bearer {Env().groq_api_key}"}
@@ -160,6 +177,8 @@ def main(limit):
             variants = []
             for raw in answers[:3]:
                 new = restore(raw, masked, originals)
+                if new is None:
+                    print(f"  rejected: {masked!r} -> {raw!r}", flush=True)
                 if new and new.lower() != text.lower() and new not in variants:
                     variants.append(new)
             asked, good = asked + 3, good + len(variants)

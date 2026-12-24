@@ -32,7 +32,7 @@ def split_templates(templates, seed=42):
 
 
 def load_raw():
-    return [json.loads(line) for path in sorted(DATA.glob("raw/20*.jsonl"))
+    return [json.loads(line) for path in sorted(OUT.glob("20*.jsonl"))
             for line in path.read_text(encoding="utf-8").splitlines()]
 
 

@@ -56,7 +56,10 @@ KIND = {
     "violation_inactive": "invalid", "violation_held": "conflict", "violation_maintenance": "conflict",
     "violation_at_limit": "conflict", "violation_not_out": "conflict", "violation_past_due": "invalid",
     "violation_too_far": "invalid", "violation_not_found": "not_found", "violation_partial": "conflict",
+    "violation_inactive_borrow": "invalid",
 }
+
+BOOST = {"read_late", "read_status_filter", "violation_inactive_borrow", "scope_reserve_extend", "ho_mixed_codes"}
 
 
 # ---------- DB helpers (sync ORM, wrapped) ----------
@@ -285,8 +288,9 @@ async def main(per_template, only):
         if only and tpl.id != only:
             continue
         got, seen_keys = 0, set()
-        for seed in range(per_template * 5):
-            if got >= per_template:
+        want = per_template * (4 if tpl.id in BOOST else 1)
+        for seed in range(want * 5):
+            if got >= want:
                 break
             rng = random.Random(f"{tpl.id}|{TODAY}|{seed}")
             case = tpl.build(rng, TODAY)

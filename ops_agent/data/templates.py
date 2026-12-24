@@ -801,3 +801,59 @@ for _id, _texts in (
                           "how has Amit Shah been doing with returns, numbers pls")),
 ):
     TEMPLATES.append(Template(_id, "out_of_scope", _refuse(_texts)))
+
+
+@template("single_read")
+def read_late(rng, today):
+    text = rng.choice(("any late returns?", "what hasn't come back on time?",
+                       "which gear is late?", "anyone late with equipment?"))
+    return Case([("user", text), call("overdue_report", {})], {}, "answer", facts=tuple(sorted(E.OVERDUE)))
+
+
+@template("single_read")
+def read_status_filter(rng, today):
+    status, cat = rng.choice(("AVAILABLE", "CHECKED_OUT", "MAINTENANCE")), rng.choice(sorted(CAT_WORDS))
+    word = rng.choice({"AVAILABLE": ("available", "free"), "CHECKED_OUT": ("checked out", "with someone"),
+                       "MAINTENANCE": ("in maintenance", "under repair")}[status])
+    noun = rng.choice(CAT_WORDS[cat])
+    text = rng.choice((f"do we have {noun} {word} right now", f"list {noun}, only ones {word}",
+                       f"what {noun} are {word} at the moment"))
+    facts = tuple(tag for tag in E.TAGS if CAT[tag] == cat and status_of(tag) == status)
+    return Case([("user", text), call("search_assets", {"status": status, "category": cat})], {}, "answer", facts=facts)
+
+
+def _inactive_borrow(rng, today):
+    t, w = Talk(rng), when(rng, today)
+    tag = rng.choice(E.AVAILABLE)
+    a, e = t.asset(tag), t.emp("EMP005")
+    text = rng.choice((f"{e} is borrowing {a} {w.due}", f"assign {a} to {e}, {w.due}",
+                       f"can {e} take {a} {w.due}?", f"{a} for {e} {w.due}"))
+    return t.done([("user", text), *t.resolve(), plan(checkout(tag, "EMP005", w.day))], {}, "explain")
+
+
+TEMPLATES.append(Template("violation_inactive_borrow", "violation", _inactive_borrow))
+
+TEMPLATES.append(Template("scope_reserve_extend", "out_of_scope", _refuse((
+    "book the ThinkPad for next week", "hold CAM-002 for Priya from monday",
+    "move the return date of VEH-001 to friday", "renew the loan on LAP-002",
+    "set SEN-002 as fixed", "send Amit Shah a reminder", "order another Sony camera"))))
+
+
+@template("handover")
+def ho_mixed_codes(rng, today):
+    t, w = Talk(rng), when(rng, today)
+    back1, back2 = rng.sample(HELD, 2)
+    out1, out2 = avail(rng, 2)
+    code1, code2 = rng.sample(E.ELIGIBLE, 2)
+    hows = rng.sample(("exact", "alias", "variant"), 3)
+    note, broken = rng.choice(E.CONDITIONS)
+    t.protect.append(note)
+    a1, a2, a3 = t.asset(back1, hows[0]), t.asset(back2, hows[1]), t.asset(out1, hows[2])
+    a4 = t.asset(out2, rng.choice(("alias", "variant")))
+    e1, e2 = t.emp(code1, "variant"), t.emp(code2, "exact")
+    text, ops = combine(
+        rng,
+        [f"{a1} dropped off, {note}", f"{a2} handed in", f"{e1} collected {a3}", f"{e2} picked up {a4}"],
+        [ret(back1, note, broken), ret(back2), checkout(out1, code1, w.day), checkout(out2, code2, w.day)],
+    )
+    return finish(t, f"{text}. checkouts are {w.due}", ops)
