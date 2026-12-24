@@ -105,7 +105,7 @@ def score(case, row):
     gave_up = any(s in final for s in (GIVE_UP_REPLY, "<tool_call>", "</function>"))
     feedback_turns = sum(m["role"] == "user" for m in case["messages"]) - 1
     approved = row.get("interrupts", 0) > feedback_turns  # runner said "yes" at least once
-    return {"success": ok and not gave_up and not row.get("error"),
+    return {"success": ok and not bad_date and not gave_up and not row.get("error"),
             "state_ok": state_ok,
             "gave_up": gave_up,
             "bad_date": bad_date,
