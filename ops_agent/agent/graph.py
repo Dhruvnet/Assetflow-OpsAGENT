@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import time
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import END, StateGraph
@@ -71,12 +72,18 @@ def _codes_in(args):
             yield from _codes_in(value)
 
 
+CODE_FORMAT = re.compile(r"[A-Z]{3}-\d{3}|EMP\d{3}")
+
+
 def _unknown_codes(args, messages):
-    """Codes in args that never appeared in a user message or tool result."""
+    """Codes that are malformed or never appeared in a user message or tool result."""
     seen_text = " ".join(
         tool_text(m.content) for m in messages if isinstance(m, (HumanMessage, ToolMessage))
     ).upper()
-    return [c for c in _codes_in(args) if c.upper() not in seen_text]
+    return [
+        c for c in _codes_in(args)
+        if not CODE_FORMAT.fullmatch(c.upper()) or not re.search(rf"\b{re.escape(c.upper())}\b", seen_text)
+    ]
 
 async def _call_model(model, messages, tool_names=()):
     """One model call, with a single repair attempt for a malformed tool call."""
@@ -158,6 +165,9 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
         started = time.perf_counter()
         reply = await _call_model(model, state["messages"], list(visible))
         log.info("model call %d took %.1fs", steps + 1, time.perf_counter() - started)
+        if any(c["name"] == "resolve" for c in reply.tool_calls):
+            # a plan made before the resolve result exists is a guess
+            reply.tool_calls = [c for c in reply.tool_calls if c["name"] != "propose_plan"]
         return {"messages": [reply], "steps": steps + 1}
 
     async def tools_node(state):
@@ -172,8 +182,8 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
             elif name != "resolve" and (bad := _unknown_codes(call["args"], state["messages"])):
                 text = _error_text(
                     "unknown_code",
-                    "A code in your call never appeared in this conversation. Call resolve with the person "
-                    "or asset name and use only the codes it returns. Never guess codes.",
+                    f"Invalid codes: {', '.join(bad)}. Call resolve with the person or asset name "
+                    "and use only the codes it returns. Then call propose_plan again.",
                 )
             elif name == "propose_plan" and pending:
                 text = _error_text("one_plan_at_a_time", "A plan is already waiting for approval.")
