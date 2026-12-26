@@ -3,6 +3,7 @@ role: admin            # admin | employee
 models:
   hosted: qwen/qwen3.8-27b
   ollama_base: qwen2.5:3b-instruct
+  vllm_base: Qwen/Qwen2.5-3B-Instruct   # must equal base id from /v1/models
   ollama_tuned: opsagent
   vllm_tuned: assetflow
 temperature: 0

@@ -77,13 +77,46 @@ CODE_FORMAT = re.compile(r"[A-Z]{3}-\d{3}|EMP\d{3}")
 
 def _unknown_codes(args, messages):
     """Codes that are malformed or never appeared in a user message or tool result."""
-    seen_text = " ".join(
-        tool_text(m.content) for m in messages if isinstance(m, (HumanMessage, ToolMessage))
-    ).upper()
+    texts = [tool_text(m.content) for m in messages if isinstance(m, (HumanMessage, ToolMessage))]
+    # an unknown_code error repeats the bad code, so it must not count as "seen"
+    seen_text = " ".join(t for t in texts if '"unknown_code"' not in t).upper()
     return [
         c for c in _codes_in(args)
         if not CODE_FORMAT.fullmatch(c.upper()) or not re.search(rf"\b{re.escape(c.upper())}\b", seen_text)
     ]
+
+
+def _tokens(text):
+    return [str(int(t)) if t.isdigit() else t for t in re.findall(r"[a-z]+|\d+", text.lower())]
+
+
+def _user_said(term, messages):
+    want = _tokens(term)
+    said = [_tokens(tool_text(m.content)) for m in messages if isinstance(m, HumanMessage)]
+    return bool(want) and any(t[i:i + len(want)] == want for t in said for i in range(len(t)))
+
+
+async def _repair_codes(args, messages, resolve_tool):
+    """Swap a term the user typed for the real code, if resolve finds exactly one match."""
+    verified = set()
+    if resolve_tool is None:
+        return verified
+    bad = set(_unknown_codes(args, messages))
+    for op in args.get("operations") or []:
+        for key, kind in (("asset_tag", "assets"), ("employee_code", "employees")):
+            term = op.get(key) if isinstance(op, dict) else None
+            if not isinstance(term, str) or term not in bad or not _user_said(term, messages):
+                continue
+            try:
+                found = as_dict(await resolve_tool.ainvoke({"employees": [], "assets": [], kind: [term]}))
+            except Exception:
+                log.exception("could not repair code %s", term)
+                continue
+            hits = found.get(kind, {}).get(term, []) if found.get("ok") else []
+            if len(hits) == 1:
+                op[key] = hits[0][key]
+                verified.add(op[key])
+    return verified
 
 async def _call_model(model, messages, tool_names=()):
     """One model call, with a single repair attempt for a malformed tool call."""
@@ -173,13 +206,18 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
     async def tools_node(state):
         seen = _earlier_calls(state["messages"])
         results, pending = [], None
+        ai, repaired = state["messages"][-1], False
         for call in state["messages"][-1].tool_calls:
             name, key = call["name"], _call_key(call["name"], call["args"])
+            verified = set()
+            if name == "propose_plan":
+                verified = await _repair_codes(call["args"], state["messages"], visible.get("resolve"))
+                repaired = repaired or bool(verified)
             if name not in visible:
                 text = _error_text("unknown_tool", f"No tool named {name}.")
             elif key in seen:
                 text = _error_text("repeated_call", "Identical call already made this turn. Use its earlier result.")
-            elif name != "resolve" and (bad := _unknown_codes(call["args"], state["messages"])):
+            elif name != "resolve" and (bad := [c for c in _unknown_codes(call["args"], state["messages"]) if c not in verified]):
                 text = _error_text(
                     "unknown_code",
                     f"Invalid codes: {', '.join(bad)}. Call resolve with the person or asset name "
@@ -205,7 +243,7 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
                     }
             seen.add(key)
             results.append(ToolMessage(content=text, tool_call_id=call["id"], name=name))
-        return {"messages": results, "pending": pending}
+        return {"messages": [ai, *results] if repaired else results, "pending": pending}
 
     async def confirm_node(state):
         pending = state["pending"]

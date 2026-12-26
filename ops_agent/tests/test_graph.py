@@ -1,15 +1,16 @@
+import asyncio
 import json
 
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import Field
 
-from ops_agent.agent.graph import as_dict, build_graph
+from ops_agent.agent.graph import _repair_codes, _unknown_codes, as_dict, build_graph
 
 pytestmark = pytest.mark.anyio
 
@@ -45,6 +46,9 @@ def call(name, args, id="c1"):
 def blocks(data):
     """Shape of what the MCP adapter returns."""
     return [{"type": "text", "text": json.dumps(data)}]
+
+
+BAD = "CAM-999"  # valid format, so it passes the guard; the fake server rejects it
 
 
 class World:
@@ -86,7 +90,7 @@ class World:
             """propose"""
             world.calls.append("propose_plan")
             world.plans += 1
-            bad = any(o["asset_tag"] == "BAD" for o in operations)
+            bad = any(o["asset_tag"] == BAD for o in operations)
             return blocks({
                 "ok": True, "plan_id": f"p{world.plans}", "expires_at": "soon",
                 "status": "REJECTED" if bad else "PROPOSED",
@@ -176,11 +180,11 @@ async def test_feedback_discards_plan_and_model_proposes_again():
 
 async def test_rejected_plan_is_explained_and_never_executed():
     world, _, graph = start([
-        call("propose_plan", {"operations": [{"op": "return", "asset_tag": "BAD"}]}),
+        call("propose_plan", {"operations": [{"op": "return", "asset_tag": BAD}]}),
         AIMessage("That asset is not checked out."),
     ])
 
-    result = await graph.ainvoke(first_turn("return BAD"), THREAD)
+    result = await graph.ainvoke(first_turn(f"return {BAD}"), THREAD)
 
     assert "__interrupt__" not in result
     assert world.executed == []
@@ -260,7 +264,7 @@ def test_as_dict_reads_adapter_blocks_plain_text_and_errors():
     assert as_dict('{"ok": true}') == {"ok": True}
     bad = as_dict([{"type": "text", "text": "Error executing tool propose_plan: boom"}])
     assert bad["error"] == "tool_error" and "boom" in bad["detail"]
-    
+
 
 async def test_invented_codes_are_rejected_before_any_tool_runs():
     world, llm, graph = start([
@@ -272,10 +276,11 @@ async def test_invented_codes_are_rejected_before_any_tool_runs():
 
     assert world.plans == 0
     assert "unknown_code" in llm.seen[1][-1].content
-    
-OUT = {"op": "checkout", "asset_tag": "BAD", "employee_code": "EMP001", "due_at": "2026-12-18T18:00:00"}
+
+
+OUT = {"op": "checkout", "asset_tag": BAD, "employee_code": "EMP001", "due_at": "2026-12-18T18:00:00"}
 ALT = {"op": "checkout", "asset_tag": "CAM-001", "employee_code": "EMP001", "due_at": "2026-12-18T18:00:00"}
-REQUEST = "check out BAD to EMP001"
+REQUEST = f"check out {BAD} to EMP001"
 FREE = [{"asset_tag": "CAM-001", "name": "Sony A7 III", "category": "CAMERA", "status": "AVAILABLE"}]
 SEARCH = {"category": "CAMERA", "status": "AVAILABLE"}
 
@@ -284,7 +289,7 @@ async def test_failed_dry_run_offers_alternatives_then_new_plan_needs_approval()
     world, llm, graph = start([
         call("propose_plan", {"operations": [OUT]}),
         call("search_assets", SEARCH, "c2"),
-        AIMessage("BAD is out. Free: CAM-001 (Sony A7 III). Which one?"),
+        AIMessage("That one is out. Free: CAM-001 (Sony A7 III). Which one?"),
         call("propose_plan", {"operations": [ALT]}, "c3"),
     ])
     world.free = FREE
@@ -310,7 +315,7 @@ async def test_no_alternatives_is_said_plainly():
     world, _, graph = start([
         call("propose_plan", {"operations": [OUT]}),
         call("search_assets", SEARCH, "c2"),
-        AIMessage("BAD is out and no similar asset is free."),
+        AIMessage("That one is out and no similar asset is free."),
     ])
 
     result = await graph.ainvoke(first_turn(REQUEST), THREAD)
@@ -332,7 +337,8 @@ async def test_model_that_reproposes_on_its_own_still_hits_the_gate():
 
     assert result["__interrupt__"][0].value["plan_id"] == "p2"
     assert world.executed == []
-    
+
+
 async def test_graph_with_fewer_tools_still_plans_and_executes():
     world = World()
     keep = [t for t in world.tools() if t.name in {"resolve", "propose_plan", "execute_plan"}]
@@ -345,3 +351,30 @@ async def test_graph_with_fewer_tools_still_plans_and_executes():
     assert result["__interrupt__"][0].value["plan_id"] == "p1"
     await graph.ainvoke(Command(resume="yes"), THREAD)
     assert world.executed == ["p1"]
+
+
+def test_repair_codes():
+    class Resolve:
+        async def ainvoke(self, q):
+            return json.dumps({"ok": True, "assets": {t: [{"asset_tag": "LAP-001"}] for t in q["assets"]}})
+
+    said = [HumanMessage("lap1 is back")]
+    good = {"operations": [{"asset_tag": "lap1"}]}
+    assert asyncio.run(_repair_codes(good, said, Resolve())) == {"LAP-001"}
+    assert good["operations"][0]["asset_tag"] == "LAP-001"
+    invented = {"operations": [{"asset_tag": "LAP-009"}]}
+    assert not asyncio.run(_repair_codes(invented, said, Resolve()))
+
+
+def test_repair_skips_ambiguous_and_error_echo():
+    class Two:
+        async def ainvoke(self, q):
+            hits = [{"asset_tag": "VEH-001"}, {"asset_tag": "VEH-002"}]
+            return json.dumps({"ok": True, "assets": {t: hits for t in q["assets"]}})
+
+    args = {"operations": [{"asset_tag": "van"}]}
+    assert not asyncio.run(_repair_codes(args, [HumanMessage("take the van")], Two()))
+    assert args["operations"][0]["asset_tag"] == "van"
+
+    echo = ToolMessage('{"error": "unknown_code", "detail": "LAP-009"}', tool_call_id="x")
+    assert _unknown_codes({"asset_tag": "LAP-009"}, [echo])

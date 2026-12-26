@@ -104,6 +104,7 @@ class RawQwenChat(BaseChatModel):
             tokenize=False, add_generation_prompt=True,
         )
         text, timing = self._complete(prompt)
+        text = re.sub(r"\]\s*</tool_call>", "]}</tool_call>", text)  # model sometimes drops the last brace
 
         calls, invalid = [], []
         for blob in _TOOL_CALL_RE.findall(text):
@@ -164,7 +165,7 @@ def get_llm(config, env):
         )
     if backend in ("ollama_base", "ollama_tuned"):
         return RawQwenChat(model=model, temperature=config["temperature"], num_ctx=8192)
-    if backend == "vllm_tuned":
+    if backend in ("vllm_base", "vllm_tuned"):
         return RawQwenVLLM(model=model, temperature=config["temperature"],
                            base_url=env.vllm_base_url, api_key=env.vllm_api_key)
     raise ValueError(f"Unknown backend {backend!r}")
