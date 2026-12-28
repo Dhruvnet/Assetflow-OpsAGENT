@@ -857,3 +857,65 @@ def ho_mixed_codes(rng, today):
         [ret(back1, note, broken), ret(back2), checkout(out1, code1, w.day), checkout(out2, code2, w.day)],
     )
     return finish(t, f"{text}. checkouts are {w.due}", ops)
+
+
+@template("handover")
+def ho_plain_dropoff(rng, today):
+    t, w = Talk(rng), when(rng, today)
+    back, out, code = rng.choice(HELD), rng.choice(E.AVAILABLE), rng.choice(E.ELIGIBLE)
+    a, b, e = t.asset(back), t.asset(out), t.emp(code)
+    text = rng.choice((f"{a} was dropped off. {e} has {b} {w.due}",
+                       f"{e} collected {b} {w.due}, and someone dropped {a} at the desk"))
+    return finish(t, text, [ret(back), checkout(out, code, w.day)])
+
+
+@template("handover")
+def ho_recover_unknown_code(rng, today):
+    t, w = Talk(rng), when(rng, today)
+    back, out, code = rng.choice(HELD), rng.choice(E.AVAILABLE), rng.choice(E.ELIGIBLE)
+    a, e = t.asset(out, "alias"), t.emp(code, "alias")
+    first = t.resolve()
+    b = t.asset(back, "alias")
+    second = t.resolve()
+    give, take = checkout(out, code, w.day), ret(back)
+    invented = f"{CAT[back]}-{back[4:]}"
+    steps = [("user", f"{b} is back and {e} took {a} {w.due}"), *first,
+             ("bad_call", "propose_plan", {"operations": [give, ret(invented)]}),
+             *second, plan(give, take)]
+    return t.done(steps, expect([give, take]), "plan")
+
+@template("handover")
+def ho_return_filler(rng, today):
+    t, w = Talk(rng), when(rng, today)
+    back, out, code = rng.choice(HELD), rng.choice(E.AVAILABLE), rng.choice(E.ELIGIBLE)
+    a, b, e = t.asset(back), t.asset(out), t.emp(code)
+    filler = rng.choice(("a minute ago", "this morning", "at the front desk", "earlier today"))
+    text = rng.choice((f"{a} dropped off {filler}. {e} has {b} {w.due}",
+                       f"{e} took {b} {w.due}. {a} came in {filler}"))
+    return finish(t, text, [ret(back), checkout(out, code, w.day)])
+
+
+@template("clarification")
+def clarify_some_item(rng, today):
+    t, w, code = Talk(rng), when(rng, today), rng.choice(E.ELIGIBLE)
+    word = t.raw(rng.choice(("camera", "laptop", "sensor", "van")), "asset")
+    e = t.emp(code, "alias")
+    text = rng.choice((f"{e} wants to borrow a {word} {w.due}", f"can you sort out a {word} for {e} {w.due}?"))
+    return t.done([("user", text), *t.resolve()], {}, "ask")
+
+
+@template("single_write")
+def write_checkout_date_edge(rng, today):
+    t, tag, code, a, e, _ = exact(rng, today)
+    if rng.random() < 0.5:
+        name = WEEKDAYS[today.weekday()]  # same weekday as today means next week
+        w = When(f"until {name}", name, dates.next_weekday(today, today.weekday()))
+    else:
+        w = when(rng, today, ("in_days",))
+    return finish(t, f"{e} is picking up {a} {w.due}", [checkout(tag, code, w.day)])
+
+
+TEMPLATES.append(Template("scope_keep_longer", "out_of_scope", _refuse((
+    "give LAP-002 another few days", "can Amit Shah keep VEH-001 till next week",
+    "Priya needs SEN-002 a bit longer, update it", "add a week to the Sony FX3 loan", "let Neha hang on to LAP-001 one more week", "push VEH-001's return out 5 days",
+"Riya Sharma still needs CAM-003, give her till next month"))))

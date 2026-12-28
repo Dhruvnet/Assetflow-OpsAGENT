@@ -10,7 +10,7 @@ import os
 import re
 import sys
 import time
-
+import random
 import httpx
 
 from ops_agent.data import build_dataset as B
@@ -19,6 +19,8 @@ from ops_agent.data import templates as T
 from ops_agent.settings import Env, load_agent_config
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
+OLLAMA_URL = "http://localhost:11434/v1/chat/completions"
+HARD = ("handover", "resolve_plan")
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "tomorrow", "yesterday"]
 DAY = "|".join(DAYS) + "|mon|tue|wed|thu|fri|sat|sun|today"
 MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
@@ -41,7 +43,9 @@ Rules:
 - Keep a request a request and a report a report. Keep each <NOTEn> beside its item.
 - Use each token exactly once, in the same order. Do not add names, dates, numbers, reasons or details.
 - A message may have no tokens at all. Rewrite it anyway. Never reply with an error.
+- Never use the words reserve, book, hold or set aside.
 Reply with only a JSON array of 3 strings.
+
 
 Message: """
 
@@ -88,9 +92,16 @@ RESERVE = re.compile(r"\b(?:reserv\w*|book(?:ed|ing)?|aside|hold)\b", re.I)
 def restore(variant, masked, originals):
     """The variant with real values put back, or None if it broke a rule."""
     tokens = re.findall(r"<[A-Z]+\d+>", masked)
-    if re.findall(r"<[A-Z]+\d+>", variant) != tokens:
+    found = re.findall(r"<[A-Z]+\d+>", variant)
+    kinds = [t.strip("<>").rstrip("0123456789") for t in tokens]
+    if len(set(kinds)) == len(kinds):  # one of each kind: reorder cannot re-pair anything
+        if sorted(found) != sorted(tokens):
+            return None
+    elif found != tokens:
         return None
     rest = re.sub(r"<[A-Z]+\d+>", " ", variant)
+    if re.search(r"<\w+>", rest):  # invented token such as <NOTEn>
+        return None
     if RESERVE.search(rest) and not RESERVE.search(masked):
         return None
     if spans(rest, []) or NAMES & set(re.findall(r"[a-z]+", rest.lower())):
@@ -98,7 +109,6 @@ def restore(variant, masked, originals):
     for token, value in zip(tokens, originals):
         variant = variant.replace(token, value)
     return variant.strip() or None
-
 
 def protected_values(row):
     """{string the gold calls depend on: what it is}."""
@@ -115,16 +125,24 @@ def protected_values(row):
     return values
 
 
-def ask_model(http, model, effort, masked):
+def ask_model(http, url, model, effort, masked):
+    local = url == OLLAMA_URL
     # gpt-oss spends output tokens on reasoning, so it needs extra room
     extra = 500 if "gpt-oss" in model else 0
-    body = {"model": model, "temperature": 0.7, "reasoning_effort": effort,
-            "max_completion_tokens": min(900, len(masked) + 100 + extra),
+    cap = min(900, len(masked) + 100 + extra)
+    body = {"model": model, "temperature": 0.7,
             "messages": [{"role": "user", "content": PROMPT + masked}]}
+    if local:
+        body.update(max_tokens=cap, reasoning_effort="none")  # thinking would eat the token cap
+        body["response_format"] = {"type": "json_schema", "json_schema": {"name": "variants", "schema": {
+            "type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3}}}
+    else:
+        body.update(reasoning_effort=effort, max_completion_tokens=cap)
     unusable = 0
     for attempt in range(6):
-        time.sleep(body["max_completion_tokens"] / 15)  # stay under the free per-minute limits
-        response = http.post(URL, json=body)
+        if not local:
+            time.sleep(cap / 15)  # stay under the free per-minute limits
+        response = http.post(url, json=body)
         if response.status_code == 200:
             content = response.json()["choices"][0]["message"]["content"] or ""
             try:
@@ -133,7 +151,7 @@ def ask_model(http, model, effort, masked):
             except ValueError:
                 unusable += 1
                 print(f"  unusable reply: {content[:150]!r}", flush=True)
-                if unusable == 2:  # each retry costs one of the daily requests
+                if unusable == 2:  # each Groq retry costs one of the daily requests
                     return []
                 continue
         if response.status_code == 429:
@@ -145,13 +163,16 @@ def ask_model(http, model, effort, masked):
         elif response.status_code >= 500:
             time.sleep(5 * (attempt + 1))
         else:
-            sys.exit(f"Groq {response.status_code}: {response.text[:300]}")
+            sys.exit(f"{url} {response.status_code}: {response.text[:300]}")
     return None
 
-
-def main(limit):
+def main(limit, backend, include_hard, only):
     cfg = load_agent_config()
-    model = os.getenv("PARA_MODEL") or cfg["models"]["hosted"]
+    local = backend == "ollama"
+    if local:
+        url, model = OLLAMA_URL, os.getenv("PARA_MODEL") or cfg["models"]["ollama_base"]
+    else:
+        url, model = URL, os.getenv("PARA_MODEL") or cfg["models"]["hosted"]
     effort = "low" if "gpt-oss" in model else cfg.get("reasoning_effort", "none")
     split_of, cache = B.split_templates(T.TEMPLATES), B.load_cache()
     todo = []
@@ -161,16 +182,21 @@ def main(limit):
                 key = B.cache_key(row, index, text)
                 if key not in cache:
                     todo.append((key, row, text))
+    if local and not include_hard:
+        todo = [t for t in todo if t[1]["category"] not in HARD]
     # spend the daily limit on the weakest categories first
-    todo.sort(key=lambda t: t[1]["category"] not in ("handover", "resolve_plan"))
+    todo.sort(key=lambda t: t[1]["category"] not in HARD)
+    if only:
+        todo = [t for t in todo if t[1]["template_id"] in only]
+        random.Random(0).shuffle(todo)  # don't spend the whole budget on one date or template
     print(f"{len(todo)} turns to paraphrase with {model}")
     B.CACHE.parent.mkdir(parents=True, exist_ok=True)
-    headers = {"Authorization": f"Bearer {Env().groq_api_key}"}
+    headers = {} if local else {"Authorization": f"Bearer {Env().groq_api_key}"}
     asked = good = 0
-    with httpx.Client(headers=headers, timeout=60) as http, B.CACHE.open("a", encoding="utf-8") as out:
+    with httpx.Client(headers=headers, timeout=300) as http, B.CACHE.open("a", encoding="utf-8") as out:
         for number, (key, row, text) in enumerate(todo[:limit], 1):
             masked, originals = mask(text, protected_values(row))
-            answers = ask_model(http, model, effort, masked)
+            answers = ask_model(http, url, model, effort, masked)
             if answers is None:
                 print(f"  gave up on {key}, will retry on next run", flush=True)
                 continue
@@ -182,7 +208,10 @@ def main(limit):
                 if new and new.lower() != text.lower() and new not in variants:
                     variants.append(new)
             asked, good = asked + 3, good + len(variants)
-            out.write(json.dumps({"key": key, "original": text, "variants": variants, "protect": originals}) + "\n")
+            if local and not variants:
+                continue  # leave uncached so a Groq run can pick it up
+            out.write(json.dumps({"key": key, "original": text, "variants": variants,
+                                  "protect": originals, "model": model}) + "\n")
             out.flush()
             if number % 25 == 0:
                 print(f"  {number}/{len(todo)}  accepted {good}/{asked}")
@@ -192,4 +221,8 @@ def main(limit):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--limit", type=int, default=None, help="only the first N turns, for a trial run")
-    main(parser.parse_args().limit)
+    parser.add_argument("--backend", choices=["groq", "ollama"], default="groq")
+    parser.add_argument("--include-hard", action="store_true")
+    parser.add_argument("--templates", nargs="+", default=None, help="only these template ids")
+    args = parser.parse_args()
+    main(args.limit, args.backend, args.include_hard, args.templates)

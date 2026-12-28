@@ -11,6 +11,9 @@ def test_mask_round_trip_and_rejections():
     assert P.restore(masked.replace("<PERSON1> the <ITEM2>", "<ITEM2> the <PERSON1>"), masked, originals) is None
     assert P.restore(masked + " or friday", masked, originals) is None  # invented date
     assert P.restore(masked + " and Amit", masked, originals) is None  # invented name
+    one, orig = P.mask("give Riya Sharma the R6", {"Riya Sharma": "PERSON", "R6": "ITEM"})
+    assert P.restore("<ITEM2> goes to <PERSON1>", one, orig) == "R6 goes to Riya Sharma"
+    assert P.restore("<ITEM2> <NOTEn> goes to <PERSON1>", one, orig) is None
 
 
 def test_split_covers_every_category():

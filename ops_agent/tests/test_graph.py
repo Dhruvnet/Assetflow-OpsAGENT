@@ -378,3 +378,39 @@ def test_repair_skips_ambiguous_and_error_echo():
 
     echo = ToolMessage('{"error": "unknown_code", "detail": "LAP-009"}', tool_call_id="x")
     assert _unknown_codes({"asset_tag": "LAP-009"}, [echo])
+    
+
+
+async def test_unknown_code_error_is_not_echoed_to_user():
+    _, llm, graph = start([
+        call("propose_plan", {"operations": HANDOVER[:1]}),
+        AIMessage("I can't apply operation."),
+        AIMessage("Which camera?"),
+    ])
+
+    result = await graph.ainvoke(first_turn("give a camera to Riya"), THREAD)
+
+    assert result["messages"][-1].content == "Which camera?"
+    assert "Do not answer yet" in llm.seen[2][-1].content
+    
+def test_ambiguous_codes():
+    from langchain_core.messages import ToolMessage
+    from ops_agent.agent.graph import _ambiguous_codes
+
+    body = '{"ok": true, "assets": {"van": [{"asset_tag": "VEH-001"}, {"asset_tag": "VEH-002"}]}}'
+    message = ToolMessage(content=body, name="resolve", tool_call_id="1")
+    assert _ambiguous_codes([message]) == {"VEH-001", "VEH-002"}
+    
+
+def test_model_cannot_unblock_ambiguous_code():
+    import json
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from ops_agent.agent.graph import _ambiguous_codes
+
+    def resolved(term, *tags):
+        body = {"assets": {term: [{"asset_tag": t} for t in tags]}}
+        return ToolMessage(json.dumps(body), tool_call_id=term, name="resolve")
+
+    messages = [HumanMessage("give Priya any van"), resolved("van", "VEH-001", "VEH-002"),
+                resolved("VEH-001", "VEH-001")]
+    assert _ambiguous_codes(messages) == {"VEH-001", "VEH-002"}

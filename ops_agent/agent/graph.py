@@ -15,6 +15,8 @@ APPROVE = {"yes", "y", "approve"}
 REJECT = {"no", "n", "cancel"}
 LIMIT_REPLY = "I could not finish this within the step limit. Please rephrase or split the request."
 GIVE_UP_REPLY = "I could not form a valid tool call for that. Please rephrase the request."
+RETRY_NOTE = ("Do not answer yet. Call resolve with the names the user typed that you have not looked up, "
+              "then call propose_plan with all operations.")
 BAD_CALL_NOTE = "Your last tool call was malformed. Call the tool again with arguments that match its schema."
 FEEDBACK_PREFIX = "The previous plan was not approved and is discarded. The user says: "
 MANAGER_TOOLS = {"resolve", "search_assets", "get_asset", "employee_checkouts", "propose_plan", "execute_plan"}
@@ -39,6 +41,11 @@ def as_dict(content):
 
 def _error_text(error, detail):
     return json.dumps({"ok": False, "error": error, "detail": detail})
+
+
+def unknown_code_text(bad):
+    return _error_text("unknown_code", f"Invalid codes: {', '.join(bad)}. Call resolve with the person or asset "
+                       "name and use only the codes it returns. Then call propose_plan again.")
 
 
 def _call_key(name, args):
@@ -107,16 +114,34 @@ async def _repair_codes(args, messages, resolve_tool):
             term = op.get(key) if isinstance(op, dict) else None
             if not isinstance(term, str) or term not in bad or not _user_said(term, messages):
                 continue
+            query = term.replace("-", " ").replace("_", " ")
             try:
-                found = as_dict(await resolve_tool.ainvoke({"employees": [], "assets": [], kind: [term]}))
+                found = as_dict(await resolve_tool.ainvoke({"employees": [], "assets": [], kind: [query]}))
             except Exception:
                 log.exception("could not repair code %s", term)
                 continue
-            hits = found.get(kind, {}).get(term, []) if found.get("ok") else []
+            hits = found.get(kind, {}).get(query, []) if found.get("ok") else []
             if len(hits) == 1:
                 op[key] = hits[0][key]
                 verified.add(op[key])
     return verified
+
+def _ambiguous_codes(messages):
+    """Codes that are only one of several matches for a term, since the user's last message.
+    A single match clears a code only if the user typed that term."""
+    many, single = set(), set()
+    for m in reversed(messages):
+        if isinstance(m, HumanMessage):
+            break
+        if isinstance(m, ToolMessage) and m.name == "resolve":
+            found = as_dict(m.content)
+            for kind, key in (("assets", "asset_tag"), ("employees", "employee_code")):
+                for term, hits in found.get(kind, {}).items():
+                    if len(hits) > 1:
+                        many.update(h[key] for h in hits)
+                    elif _user_said(term, messages):
+                        single.update(h[key] for h in hits)
+    return many - single
 
 async def _call_model(model, messages, tool_names=()):
     """One model call, with a single repair attempt for a malformed tool call."""
@@ -198,6 +223,10 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
         started = time.perf_counter()
         reply = await _call_model(model, state["messages"], list(visible))
         log.info("model call %d took %.1fs", steps + 1, time.perf_counter() - started)
+        last = state["messages"][-1]
+        if (not reply.tool_calls and "?" not in str(reply.content)
+                and isinstance(last, ToolMessage) and '"unknown_code"' in tool_text(last.content)):
+            reply = await _call_model(model, [*state["messages"], HumanMessage(RETRY_NOTE)], list(visible))
         if any(c["name"] == "resolve" for c in reply.tool_calls):
             # a plan made before the resolve result exists is a guess
             reply.tool_calls = [c for c in reply.tool_calls if c["name"] != "propose_plan"]
@@ -218,11 +247,10 @@ def build_graph(llm, tools, checkpointer, *, max_steps=8, auto_approve=False):
             elif key in seen:
                 text = _error_text("repeated_call", "Identical call already made this turn. Use its earlier result.")
             elif name != "resolve" and (bad := [c for c in _unknown_codes(call["args"], state["messages"]) if c not in verified]):
-                text = _error_text(
-                    "unknown_code",
-                    f"Invalid codes: {', '.join(bad)}. Call resolve with the person or asset name "
-                    "and use only the codes it returns. Then call propose_plan again.",
-                )
+                text = unknown_code_text(bad)
+            elif name == "propose_plan" and (amb := [c for c in _codes_in(call["args"])
+                                                     if c in _ambiguous_codes(state["messages"])]):
+                text = _error_text("ambiguous", f"{', '.join(amb)} is one of several matches. Ask the user which one.")
             elif name == "propose_plan" and pending:
                 text = _error_text("one_plan_at_a_time", "A plan is already waiting for approval.")
             else:

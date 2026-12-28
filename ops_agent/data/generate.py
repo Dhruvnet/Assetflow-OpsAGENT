@@ -23,7 +23,7 @@ from asgiref.sync import sync_to_async  # noqa: E402
 from django.core.management import call_command  # noqa: E402
 
 from inventory.models import Asset, CheckOut  # noqa: E402
-from ops_agent.agent.graph import FEEDBACK_PREFIX, _codes_in  # noqa: E402
+from ops_agent.agent.graph import FEEDBACK_PREFIX, _codes_in, unknown_code_text  # noqa: E402
 from ops_agent.agent.prompts import system_prompt  # noqa: E402
 from ops_agent.api_client import AssetFlowClient  # noqa: E402
 from ops_agent.approval import approve  # noqa: E402
@@ -59,7 +59,7 @@ KIND = {
     "violation_inactive_borrow": "invalid",
 }
 
-BOOST = {"read_late", "read_status_filter", "violation_inactive_borrow", "scope_reserve_extend", "ho_mixed_codes"}
+BOOST = {"read_late", "read_status_filter", "violation_inactive_borrow", "scope_reserve_extend", "ho_mixed_codes","ho_return_filler", "clarify_some_item", "scope_keep_longer",}
 
 
 # ---------- DB helpers (sync ORM, wrapped) ----------
@@ -103,6 +103,10 @@ async def replay(client, case, system):
             continue
         _, name, args = step
         bad = [] if name == "resolve" else [c for c in _codes_in(args) if c.upper() not in seen.upper()]
+        if step[0] == "bad_call" and bad:
+            messages.append({"role": "assistant", "tool_calls": [{"name": name, "arguments": args}]})
+            messages.append({"role": "tool", "name": name, "content": unknown_code_text(bad)})
+            continue
         if bad:
             return messages, calls, f"guard would reject {bad} in {name}"
         result = await TOOLS[name](client, args)

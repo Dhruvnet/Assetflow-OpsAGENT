@@ -9,8 +9,8 @@ warmup_ratio: 0.03
 batch_size: 2
 grad_accum: 8
 epochs: 3
-eval_steps: 25
+eval_steps: 5
 early_stop_patience: 4
 seed: 42
-train_sha256: fa018de0caa0a5bf
-val_sha256: f310c16ec8352c67
+train_sha256: accb0a1bf2234300
+val_sha256: 5b2ca0971efbcb41
