@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-lines = Path("data/processed/v2/test.jsonl").read_text(encoding="utf-8").splitlines()
+lines = Path("data/processed/v3/test.jsonl").read_text(encoding="utf-8").splitlines()
 days = {}
 for line in filter(str.strip, lines):
     days.setdefault(json.loads(line)["today"], []).append(line)
