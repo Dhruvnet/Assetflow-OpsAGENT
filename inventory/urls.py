@@ -13,6 +13,7 @@ from inventory.views import (
     OperationPlanCreateView,
     OperationPlanExecuteView,
     OperationPlanApproveView,
+    SlackUserListView,
 )
 
 urlpatterns = [
@@ -28,4 +29,5 @@ urlpatterns = [
     path("plans/", OperationPlanCreateView.as_view(), name="plan-create"),
     path("plans/<uuid:plan_id>/execute/", OperationPlanExecuteView.as_view(), name="plan-execute"),
     path("plans/<uuid:plan_id>/approve/", OperationPlanApproveView.as_view(), name="plan-approve"),
+    path("slack-users/", SlackUserListView.as_view(), name="slack-users"),
 ]

@@ -3,24 +3,25 @@ import asyncio
 import html
 import json
 import logging
+import os
 import re
 import sys
-import os
-import yaml
+from datetime import datetime, timedelta, timezone
+
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.memory import MemorySaver
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from slack_bolt.async_app import AsyncApp
-from datetime import datetime, timedelta, timezone
+
 from ops_agent.agent.graph import MANAGER_TOOLS, as_dict, build_graph
 from ops_agent.agent.llm import get_llm
 from ops_agent.api_client import AssetFlowClient
 from ops_agent.settings import ROOT, Env, load_agent_config
-from ops_agent.slack_bot.session import Session
 from ops_agent.slack_bot.nudge import format_report, seconds_until
+from ops_agent.slack_bot.session import Session
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("ops_agent.slack_bot.app")
 LABELS = {"approved": "Approved", "rejected": "Rejected", "failed": "Not approved, clicked"}
 LOCAL = timezone(timedelta(hours=5, minutes=30))  # IST, hardcoded
 ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?")
@@ -34,6 +35,7 @@ def pretty(ts):
     if d.tzinfo:  # timezone-aware (expiry): convert. Naive (due date): show as given.
         d = d.astimezone(LOCAL)
     return d.strftime("%a %d %b %Y, %H:%M")
+
 
 def error_line(exc):
     log.exception("request failed")
@@ -71,12 +73,10 @@ async def report_loop(client, fetch, channel, hour):
         await asyncio.sleep(60)  # never fire twice in the same minute
 
 
-
-def build_app(token, sessions, users):
+def build_app(token, sessions, users, load_users):
     app = AsyncApp(token=token)
-    
+
     active = {}  # thread_id -> user who started it; only they can follow up untagged
-    
     owner = {}  # thread_id -> role whose tools the thread uses
 
     def role_of(user):
@@ -90,6 +90,7 @@ def build_app(token, sessions, users):
         async def reply(text, **extra):
             await client.chat_postMessage(channel=channel, thread_ts=root, text=text, **extra)
 
+        await load_users()
         role = role_of(user)
         if role is None:
             return await reply("Not authorized.")
@@ -106,6 +107,7 @@ def build_app(token, sessions, users):
         except Exception as exc:
             return await reply(error_line(exc))
         if kind == "pending":
+            log.info("plan %s requested by slack:%s", out["plan_id"], user)
             await reply("Proposed plan", blocks=plan_blocks(thread_id, out))
         else:
             await reply(out)
@@ -130,6 +132,7 @@ def build_app(token, sessions, users):
     @app.action(re.compile("^plan_(approve|reject)$"))
     async def on_click(ack, body, action, client):
         await ack()  # Slack allows 3 seconds
+        await load_users()
         channel, card = body["channel"]["id"], body["message"]
         user, value = body["user"]["id"], json.loads(action["value"])
         root = card.get("thread_ts") or card["ts"]
@@ -139,13 +142,15 @@ def build_app(token, sessions, users):
             )
         except Exception as exc:
             outcome, out = "error", error_line(exc)
+        log.info("plan %s click by slack:%s: %s", value["p"], user, outcome)
         if outcome in LABELS:
             note = {"type": "context", "elements": [
                 {"type": "mrkdwn", "text": f"{LABELS[outcome]} by <@{user}>"}]}
             await client.chat_update(
                 channel=channel, ts=card["ts"], text=LABELS[outcome], blocks=[card["blocks"][0], note]
             )
-        await client.chat_postMessage(channel=channel, thread_ts=root, text=out)    
+        await client.chat_postMessage(channel=channel, thread_ts=root, text=out)
+
     return app
 
 
@@ -156,10 +161,19 @@ async def main():
     if not (env.slack_bot_token and env.slack_app_token):
         raise SystemExit("SLACK_BOT_TOKEN and SLACK_APP_TOKEN must be set in .env")
     config = {**load_agent_config(), "role": "admin"}  # bot only starts the admin MCP server
-    users = yaml.safe_load((ROOT / "config" / "slack_users.yaml").read_text(encoding="utf-8"))["users"]
+    users = {}  # filled from the API before every message and click
     approver = AssetFlowClient(
         env.assetflow_base_url, env.assetflow_approver_username, env.assetflow_approver_password
     )
+
+    async def load_users():
+        res = await approver.get("slack-users/")
+        users.clear()  # API down means nobody is authorized
+        if res["ok"]:
+            users.update(res["data"]["users"])
+        else:
+            log.warning("could not load Slack users: %s %s", res["status"], res["error"])
+
     mcp = MultiServerMCPClient(
         {"admin": {"command": sys.executable, "args": ["-m", "ops_agent.mcp_server.admin"],
                    "transport": "stdio", "cwd": str(ROOT), "env": dict(os.environ)}}
@@ -175,8 +189,7 @@ async def main():
                 ("manager", [t for t in tools if t.name in MANAGER_TOOLS]),
             )
         }
-        # session = sessions["administrator"]  # the nudge or report code below uses it
-        app = build_app(env.slack_bot_token, sessions, users)
+        app = build_app(env.slack_bot_token, sessions, users, load_users)
         if config.get("report_channel"):
             overdue = next(t for t in tools if t.name == "overdue_report")
 

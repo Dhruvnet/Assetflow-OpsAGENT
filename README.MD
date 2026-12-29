@@ -217,7 +217,7 @@ Never commit real values.
 ### 4. Configure Slack
 
 1. Create a Slack app, enable socket mode, and copy the bot and app tokens into `.env`.
-2. Add your Slack member ids to `config/slack_users.yaml`, with `can_request`, `can_approve` and `role`.
+2. Add Slack users in Django admin: member ID, role, `can_request`, `can_approve`, `receives_nudges`.
 3. In `config/agent.yaml`, set `backend: hosted`.
 
 | `agent.yaml` key | Meaning |

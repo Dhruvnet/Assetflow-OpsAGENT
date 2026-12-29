@@ -172,3 +172,17 @@ class OperationPlan(models.Model):
 
     def __str__(self):
         return f"Plan {self.id} ({self.status})"
+
+class SlackUser(models.Model):
+    class Role(models.TextChoices):
+        ADMINISTRATOR = "administrator", "Administrator"
+        MANAGER = "manager", "Manager"
+
+    slack_id = models.CharField(max_length=32, unique=True)
+    role = models.CharField(max_length=16, choices=Role.choices, default=Role.MANAGER)
+    can_request = models.BooleanField(default=False)
+    can_approve = models.BooleanField(default=False)
+    receives_nudges = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"{self.slack_id} ({self.role})"

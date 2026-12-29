@@ -13,6 +13,7 @@ from .plan import (
     OperationPlanCreateView,
     OperationPlanExecuteView,
 )
+from .slack_user import SlackUserListView
 
 __all__ = [
     "AssetDetailView",
@@ -27,4 +28,5 @@ __all__ = [
     "OperationPlanCreateView",
     "OperationPlanExecuteView",
     "OperationPlanApproveView",
+    "SlackUserListView",
 ]

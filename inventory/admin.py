@@ -9,3 +9,7 @@ class EmployeeAdmin(admin.ModelAdmin):
     list_filter = ("is_active",)
     list_editable = ("is_active",)
     search_fields = ("employee_code", "full_name")
+
+from inventory.models import SlackUser
+
+admin.site.register(SlackUser)

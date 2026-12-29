@@ -15,12 +15,14 @@ WRITES = [
     "/api/v1/checkouts/1/return/",
     "/api/v1/plans/",
     f"/api/v1/plans/{uuid.uuid4()}/execute/",
+    f"/api/v1/plans/{uuid.uuid4()}/approve/",
 ]
 OTHERS_READS = [
     "/api/v1/employees/?search=a",
     "/api/v1/reports/overdue/",
     "/api/v1/employees/EMP002/summary/",
     "/api/v1/employees/EMP002/checkouts/",
+    "/api/v1/slack-users/",
 ]
 OWN_READS = [
     "/api/v1/assets/",
