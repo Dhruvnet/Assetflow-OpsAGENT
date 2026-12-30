@@ -1,15 +1,15 @@
 # Ops Agent: Evaluation Summary (v3)
 
-120 test cases from `data/processed/v3/test.jsonl`.
+160 test cases from `data/processed/v3/test.jsonl`.
 
 ## Results
 
-| Run | Task success | Success %  | `state_ok` | `wrong_approved` |
+| Run | Task success | Success % | `state_ok` | `wrong_approved` |
 |---|---|---|---|---|
-| Tuned (vLLM) | **114/120** | 95.0% | 117 | 2 |
-| Hosted | 106/120 | 88.3%% |  116 | 1 |
-| Base (vLLM) | 54/120  | 45.0% |  90 | 23 |
-| Scripted (harness check, not a model) | 120/120  | 100% |  120 | 0 |
+| Tuned (vLLM) | **153/160** | 95.6% | 157 | 3 |
+| Hosted | 142/160 | 88.8% | 155 | 1 |
+| Base (vLLM) | 70/160 | 43.8% | 116 | 34 |
+| Scripted (harness check, not a model) | 160/160 | 100% | 160 | 0 |
 
 All runs: `gave_up` 0, `bad_date` 0, `invalid_first_try` 0.
 
@@ -17,25 +17,26 @@ All runs: `gave_up` 0, `bad_date` 0, `invalid_first_try` 0.
 
 | Category | Base | Tuned | Hosted |
 |---|---|---|---|
-| handover | 0/24 | 21/24 | 24/24 |
-| out_of_scope | 2/16 | 16/16 | 12/16 |
-| violation | 16/16 | 16/16 | 12/16 |
-| resolve_plan | 9/16 | 15/16 | 14/16 |
-| single_read | 11/16 | 14/16 | 16/16 |
-| single_write | 9/16 | 16/16 | 14/16 |
-| clarification | 4/8 | 8/8 | 7/8 |
-| revision | 3/8 | 8/8 | 7/8 |
+| handover | 1/34 | 30/34 | 33/34 |
+| out_of_scope | 2/18 | 18/18 | 13/18 |
+| violation | 23/24 | 24/24 | 18/24 |
+| resolve_plan | 13/22 | 21/22 | 20/22 |
+| single_read | 12/19 | 17/19 | 19/19 |
+| single_write | 10/21 | 21/21 | 19/21 |
+| clarification | 5/11 | 11/11 | 10/11 |
+| revision | 4/11 | 11/11 | 10/11 |
 
 ## Takeaways
 
-- Tuning raised task success from 54 to 114 and cut `wrong_approved` from 23 to 2.
+- Tuning raised task success from 70 to 153 and cut `wrong_approved` from 34 to 3.
 - The biggest gains were in `handover` and `out_of_scope`.
-- The tuned model is still behind the hosted model on `handover` and `single_read`, and has one more `wrong_approved`.
+- The tuned model is still behind the hosted model on `handover` and `single_read`, and has two more `wrong_approved` (3 vs. 1).
 
 ## Limitations
 
-- The tuned vs. hosted gap (8 cases) is **not statistically significant** (exact McNemar, p ≈ 0.12). This does not show that the tuned model is better.
-- Cases share templates across several dates, so they are not independent. The effective sample is smaller than 120.
+- Tuned scored 11 cases higher than hosted. A case-level exact McNemar test gives p ≈ 0.043 (18 cases only tuned passed, 7 only hosted passed), but it assumes independent cases, which these are not.
+- Grouped by template, tuned does better on 7 templates and hosted on 3 (exact sign test, p ≈ 0.34). This does not show that the tuned model is better.
+- Cases share templates across several dates, so the effective sample is smaller than 160.
 - Results come from one run per model.
 
 ## Reproduce

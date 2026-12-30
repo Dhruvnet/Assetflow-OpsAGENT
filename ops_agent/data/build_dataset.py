@@ -1,4 +1,4 @@
-"""raw traces -> train/val/test.jsonl. Template split, leakage check, Qwen chat format."""
+﻿"""raw traces -> train/val/test.jsonl. Template split, leakage check, Qwen chat format."""
 import argparse
 import asyncio
 import copy
@@ -14,8 +14,8 @@ from ops_agent.data import noise
 from ops_agent.data import templates as T
 
 DATA = Path(__file__).resolve().parents[2] / "data"
-OUT = DATA / "processed" / "v2"
-CACHE = OUT / "para_cache_v2.jsonl"
+OUT = DATA / "processed" / "v3"
+CACHE = OUT / "para_cache_v3.jsonl"
 
 
 TEST_IDS = {"read_overdue", "read_status_category", "write_checkout_question", "write_return_ok_note",

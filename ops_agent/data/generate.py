@@ -1,4 +1,4 @@
-import argparse
+﻿import argparse
 import asyncio
 import io
 import json
@@ -37,7 +37,7 @@ from ops_agent.mcp_server.tools_read import (  # noqa: E402
 from ops_agent.settings import Env  # noqa: E402
 
 TODAY = date.fromisoformat(FIXED[:10])
-OUT = Path(__file__).resolve().parents[2] / "data" / "processed" / "v2"
+OUT = Path(__file__).resolve().parents[2] / "data" / "processed" / "v3"
 NO_TOOL = "I can't do that here."
 REFUSAL = "I can only check assets out, return them, and answer questions about them. I can't do that."
 
