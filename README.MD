@@ -30,7 +30,7 @@ It is an internal tool for the people who manage equipment, not for the employee
 
 A request in Slack, the dry-run card, approval, and the applied result.
 
-[![Watch the AssetFlow + Ops Agent demo](data/assetflow_preview.jpg)](https://github.com/user-attachments/assets/eea9fffb-c49e-4439-945f-d75d0c76f28b)
+[![Watch the AssetFlow + Ops Agent demo](docs/assetflow_preview.png)](https://github.com/user-attachments/assets/eea9fffb-c49e-4439-945f-d75d0c76f28b)
 
 
 _Click the preview to watch the 22-second demo._
@@ -236,6 +236,41 @@ python -m ops_agent.slack_bot.app
 ```
 
 Mention the bot in a channel. It answers in a thread, and follow-ups in that thread need no mention.
+
+### Example screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <b>Approval card with dry-run plan</b><br><br>
+      <img src="docs/plan.png" alt="Approval card with dry-run plan" width="300">
+    </td>
+    <td width="50%" align="center" valign="top">
+      <b>Result after approval</b><br><br>
+      <img src="docs/done.png" alt="Result after approval" width="300">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <b>Asking a question to Bot</b><br><br>
+      <img src="docs/question.png" alt="Bot asking a clarifying question" width="300">
+    </td>
+    <td width="50%" align="center" valign="top">
+      <b>Checkout rejected over 3-item limit</b><br><br>
+      <img src="docs/reject-more-than-3-checkouts.png" alt="Checkout rejected over 3-item limit" width="300">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <b>Admin list</b><br><br>
+      <img src="docs/admin_list.png" alt="Admin list" width="300">
+    </td>"
+    <td width="50%" align="center" valign="top">
+      <b>Staff list</b><br><br>
+      <img src="docs/staff_list.png" alt="Staff list" width="300">
+    </td>
+  </tr>
+</table>
 
 ## Agent behaviour
 
@@ -447,3 +482,5 @@ docker compose up --build -d
 ├── docker-compose.yml
 └── render.yaml
 ```
+
+
