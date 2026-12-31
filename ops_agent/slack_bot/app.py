@@ -72,8 +72,8 @@ def present(text):
     """Slack display only. The graph's text stays unchanged for tests and history."""
     text = html.escape(text, quote=False)  # names and notes cannot inject Slack markup
     text = ISO.sub(lambda m: pretty(m.group()), text)
-    text = re.sub(r"^I can't apply operation \d+: ", "❌ *Not done:* ", text)
-    text = re.sub(r"^Done\. Applied:", "✅ *Done*", text)
+    text = re.sub(r"^I can't apply operation \d+: ", "*Not done:* ", text)
+    text = re.sub(r"^Done\. Applied:", "*Done*", text)
     out, rows = [], []
     for line in text.split("\n"):
         if ROW.match(line):

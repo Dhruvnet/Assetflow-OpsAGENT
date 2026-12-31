@@ -10,4 +10,4 @@ temperature: 0
 reasoning_effort: "none"   # hosted only: instruct mode, no thinking tokens (fair vs a 3B model)
 max_steps: 8
 report_channel: D0D15DZP1J7   # DS's DM with the bot. Empty turns the report off
-report_hour: 21:03               # IST, once a day
+report_hour: 21             # IST, once a day
