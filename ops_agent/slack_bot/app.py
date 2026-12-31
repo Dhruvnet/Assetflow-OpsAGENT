@@ -37,11 +37,61 @@ def pretty(ts):
     return d.strftime("%a %d %b %Y, %H:%M")
 
 
+ROW = re.compile(r"- (?:asset name|asset tag|employee code): ")
+FIELD = re.compile(r", (?=[a-z]+(?: [a-z]+)*: )")
+
+def _list_lines(rows):
+    statuses = {r.get("status") for r in rows}
+    shared = statuses.pop() if len(statuses) == 1 else None
+    head = f"*{len(rows)} found*" + (f" (all {shared.replace('_', ' ').lower()})" if shared else "")
+    lines = [head]
+    for row in rows:
+        code = row.pop("asset tag", None) or row.pop(next(iter(row)))
+        name = row.pop("name", None) or row.pop("asset name", None) or row.pop("full name", None)
+        parts = [name] if name else []
+        dates = []
+        if shared:
+            row.pop("status", None)
+        if row.pop("is active", None) == "False":
+            parts.append("inactive")
+        for key, value in row.items():
+            if key in ("category", "status"):
+                parts.append(value.replace("_", " ").capitalize())
+            elif key in ("checked out at", "due at"):
+                dates.append(f"{key.removesuffix(' at')} {value}")
+            else:
+                parts.append(f"{key} {value}")
+        line = f"• `{code}`  " + " · ".join(parts)
+        if dates:
+            line += "\n      " + " · ".join(dates)
+        lines.append(line)
+    return lines
+
+
+def present(text):
+    """Slack display only. The graph's text stays unchanged for tests and history."""
+    text = html.escape(text, quote=False)  # names and notes cannot inject Slack markup
+    text = ISO.sub(lambda m: pretty(m.group()), text)
+    text = re.sub(r"^I can't apply operation \d+: ", "❌ *Not done:* ", text)
+    text = re.sub(r"^Done\. Applied:", "✅ *Done*", text)
+    out, rows = [], []
+    for line in text.split("\n"):
+        if ROW.match(line):
+            rows.append(dict(f.split(": ", 1) for f in FIELD.split(line[2:])))
+            continue
+        if rows:
+            out += _list_lines(rows)
+            rows = []
+        out.append(line)
+    if rows:
+        out += _list_lines(rows)
+    return "\n".join(out)
+
 def error_line(exc):
     log.exception("request failed")
     if "429" in str(exc):
         wait = re.search(r"try again in ([\w.]+)", str(exc))
-        return f"Rate limited by Groq. Retry in {wait.group(1) if wait else 'a while'}."
+        return f"Rate limited by the model server. Retry in {wait.group(1) if wait else 'a while'}."
     return f"Error: {type(exc).__name__}. Check the data before retrying; details are in the bot console."
 
 
@@ -83,7 +133,7 @@ def build_app(token, sessions, users, load_users):
         rights = users.get(user) or {}
         return rights.get("role", "manager") if rights.get("can_request") else None
 
-    async def handle(event, client):
+    async def handle(event, client, bot_id):
         channel, user = event["channel"], event.get("user")
         root = event.get("thread_ts") or event["ts"]
 
@@ -94,7 +144,7 @@ def build_app(token, sessions, users, load_users):
         role = role_of(user)
         if role is None:
             return await reply("Not authorized.")
-        text = html.unescape(re.sub(r"^\s*<@[^>]+>", "", event.get("text", ""))).strip()
+        text = html.unescape(event.get("text", "").replace(f"<@{bot_id}>", "")).strip()
         if not text:
             return
         thread_id = f"{channel}:{root}"
@@ -110,24 +160,24 @@ def build_app(token, sessions, users, load_users):
             log.info("plan %s requested by slack:%s", out["plan_id"], user)
             await reply("Proposed plan", blocks=plan_blocks(thread_id, out))
         else:
-            await reply(out)
+            await reply(present(out))   
 
     @app.event("app_mention")
-    async def on_mention(event, client):
-        await handle(event, client)
+    async def on_mention(event, client, context):
+        await handle(event, client, context.bot_user_id)
 
     @app.event("message")
     async def on_message(event, client, context):
         if event.get("bot_id") or event.get("subtype"):
             return
         if event.get("channel_type") == "im":
-            return await handle(event, client)
+            return await handle(event, client, context.bot_user_id)
         thread = f"{event['channel']}:{event.get('thread_ts')}"
         tagged = f"<@{context.bot_user_id}>" in event.get("text", "")
         # a tagged message already arrives as app_mention, so skip it here
         if (event.get("thread_ts") and not tagged
                 and active.get(thread) == event.get("user")):
-            await handle(event, client)
+            await handle(event, client, context.bot_user_id)
 
     @app.action(re.compile("^plan_(approve|reject)$"))
     async def on_click(ack, body, action, client):
@@ -149,7 +199,7 @@ def build_app(token, sessions, users, load_users):
             await client.chat_update(
                 channel=channel, ts=card["ts"], text=LABELS[outcome], blocks=[card["blocks"][0], note]
             )
-        await client.chat_postMessage(channel=channel, thread_ts=root, text=out)
+        await client.chat_postMessage(channel=channel, thread_ts=root, text=present(out))
 
     return app
 
