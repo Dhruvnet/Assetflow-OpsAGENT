@@ -136,8 +136,8 @@ You need Git, Docker and Docker Compose. Commands use Bash syntax. On Windows, u
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/Dhruvnet/Quartermaster-mcp.git
-cd Quartermaster-mcp
+git clone https://github.com/Dhruvnet/Assetflow-OpsAGENT
+cd Assetflow-OpsAGENT
 cp .env.example .env
 ```
 
@@ -322,16 +322,29 @@ Checkout runs inside one `transaction.atomic()` block. `select_for_update()` loc
 
 ## Evaluation
 
-A QLoRA fine-tuned Qwen 2.5 3B was compared with a hosted Qwen 3.8 27B on 78 execution-based cases.
+A QLoRA fine-tuned Qwen 2.5 3B was evaluated against a hosted model and the untuned base model using 160 execution-based test cases across 8 categories.
 
-| Run | Hosted | Fine-tuned 3B |
-|---|---|---|
-| Ollama (original) | 70/78 (90%) | 48/78 (62%) |
-| vLLM on T4 | 71/78 (91%) | 55/78 (71%) |
+| Run | Task success | Success rate | 
+|---|---:|---:|
+| Fine-tuned 3B (vLLM) | **153/160** | **95.6%** |
+| Hosted | 142/160 | 88.8% | 
+| Base 3B (vLLM) | 70/160 | 43.8% |
+| Scripted (harness check, not a model) | 160/160 | 100% | 
 
-The fine-tuned model is behind in both runs and is not safe to run unattended. The runs used different prompts and precision, so the gain is not credited to vLLM. The cases cover only 13 templates.
+The fine-tuned model substantially outperforms the untuned base model, improving task success from 43.8% to 95.6% and reducing `wrong_approved` cases from 34 to 3.
 
-Details and limitations: [data/summary_v2.md](data/summary_v2.md).
+It also scores 11 cases higher than the hosted model. However, this does not establish general superiority. A case-level exact McNemar test gives p ≈ 0.043 (18 cases passed only by the tuned model, 7 only by the hosted model), but assumes independent cases. Grouped by template, the tuned model performs better on 7 templates and the hosted model on 3 (exact sign test, p ≈ 0.34).
+
+The tuned model still performs worse than the hosted model on `handover` and `single_read`, and has more `wrong_approved` cases (3 vs. 1). Despite its higher aggregate task success, it should not yet be considered safe for unattended operation.
+
+#### Evaluation History
+
+The Ops Agent has undergone four evaluation iterations (V0–V3), progressing from initial parser validation to a 160-case execution-based evaluation.
+
+See [`Evaluation History`](EVALUATION_HISTORY.md) for the complete experimental history, including why each evaluation was repeated, changes between runs, performance results, and limitations.
+
+
+Details and limitations: [`data/eval_v3/summary_v3.md`](data/eval_v3/summary_v3.md).
 
 The Qwen base model is under the Qwen Research License (non-commercial).
 
