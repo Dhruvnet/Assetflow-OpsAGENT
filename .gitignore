@@ -22,10 +22,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 celerybeat-schedule*
-assetflow_dump.txt
 .env
 data/raw/
-
+dev2.sql
 data/para_cache.jsonl
 data/processed/
 export/
@@ -34,3 +33,4 @@ brag-output-2026-12-21-201511/
 AssetFlow_Improvement_Tracker.md
 Assetflow-OpsAGENT-Production-Readiness-Plan.md
 modal_serve.py
+dev2.sql
