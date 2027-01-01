@@ -18,5 +18,4 @@ data/processed/
 data/para_cache.jsonl
 scripts/debug/
 brag-output-*/
-assetflow_dump.txt
 dev2.sql
