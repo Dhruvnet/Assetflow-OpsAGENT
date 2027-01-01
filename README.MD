@@ -1,3 +1,15 @@
+
+
+
+
+
+
+
+
+
+
+
+
 # AssetFlow + Ops Agent
 
 Plain-language equipment checkouts from Slack, with a dry-run and a human approval step before any data changes.
@@ -7,7 +19,7 @@ Plain-language equipment checkouts from Slack, with a dry-run and a human approv
 
 It is an internal tool for the people who manage equipment, not for the employees who borrow it.
 
-**Stack:** Django, Django REST Framework, PostgreSQL, Redis, Celery, MCP, Slack (socket mode), Groq or Ollama.
+**Stack:** Django, Django REST Framework, PostgreSQL, Redis, Celery, LangGraph, MCP, Slack (socket mode), and Groq, Ollama or vLLM.
 
 ## Contents
 
@@ -69,6 +81,7 @@ sequenceDiagram
 - If more than one record matches a name, the agent asks which one.
 - The model has no approve tool, and `execute_plan` is hidden from it. Only the graph calls it, after approval.
 - Typing "yes" does not approve. Only the button does.
+
 
 ## Architecture
 
@@ -210,6 +223,7 @@ docker compose exec opsagent-web python manage.py shell -c "from django.contrib.
 | `ASSETFLOW_USERNAME`, `ASSETFLOW_PASSWORD` | Agent account: reads, proposes, executes |
 | `ASSETFLOW_APPROVER_USERNAME`, `ASSETFLOW_APPROVER_PASSWORD` | Approver account: records approvals |
 | `GROQ_API_KEY` | Hosted model |
+| `VLLM_BASE_URL`, `VLLM_API_KEY` | vLLM server URL (without `/v1`) and its key. Only for the `vllm_*` backends |
 | `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | Slack app tokens (socket mode) |
 
 Never commit real values.
@@ -218,11 +232,11 @@ Never commit real values.
 
 1. Create a Slack app, enable socket mode, and copy the bot and app tokens into `.env`.
 2. Add Slack users in Django admin: member ID, role, `can_request`, `can_approve`, `receives_nudges`.
-3. In `config/agent.yaml`, set `backend: hosted`.
+3. In `config/agent.yaml`, set `backend: hosted`, or `vllm_tuned` to use the fine-tuned model (see [Serve the fine-tuned model](#serve-the-fine-tuned-model-with-vllm)). The committed file is set to `vllm_tuned`.
 
 | `agent.yaml` key | Meaning |
 |---|---|
-| `backend` | `hosted` (Groq), `ollama_base` or `ollama_tuned` |
+| `backend` | `hosted` (Groq), `ollama_base`, `ollama_tuned`, `vllm_base` or `vllm_tuned` |
 | `models` | Model name per backend |
 | `temperature`, `reasoning_effort` | Model settings (`reasoning_effort` is hosted only) |
 | `max_steps` | Model calls allowed per user turn |
@@ -236,6 +250,18 @@ python -m ops_agent.slack_bot.app
 ```
 
 Mention the bot in a channel. It answers in a thread, and follow-ups in that thread need no mention.
+
+### Serve the fine-tuned model with vLLM
+
+The bot runs locally. The model runs on a Colab GPU and is reached through a Cloudflare quick tunnel.
+
+1. Open [`notebook/AssetFlow_vLLM_Serving.ipynb`](notebook/AssetFlow_vLLM_Serving.ipynb) in Colab with a GPU runtime.
+2. Set `ADAPTER` to the folder that holds your LoRA adapter.
+3. Run the cells in order. They start vLLM with an API key, test a tool call, open the tunnel and print two values.
+4. Copy `VLLM_BASE_URL` and `VLLM_API_KEY` into your local `.env`.
+5. Set `backend: vllm_tuned` in `config/agent.yaml` and restart the bot.
+
+The tunnel URL and key change between sessions, so update `.env` each time. This setup is for demos, not deployment. Anyone with the URL can reach the server, so keep the key private and clear notebook outputs before committing.
 
 ### Example screenshots
 
@@ -264,7 +290,7 @@ Mention the bot in a channel. It answers in a thread, and follow-ups in that thr
     <td width="50%" align="center" valign="top">
       <b>Admin list</b><br><br>
       <img src="docs/admin_list.png" alt="Admin list" width="300">
-    </td>"
+    </td>
     <td width="50%" align="center" valign="top">
       <b>Staff list</b><br><br>
       <img src="docs/staff_list.png" alt="Staff list" width="300">
@@ -362,7 +388,7 @@ A QLoRA fine-tuned Qwen 2.5 3B was evaluated against a hosted model and the untu
 | Run | Task success | Success rate | 
 |---|---:|---:|
 | Fine-tuned 3B (vLLM) | **153/160** | **95.6%** |
-| Hosted | 142/160 | 88.8% | 
+| Hosted (`qwen/qwen3.8-27b`) | 142/160 | 88.8% | 
 | Base 3B (vLLM) | 70/160 | 43.8% |
 | Scripted (harness check, not a model) | 160/160 | 100% | 
 
@@ -453,6 +479,7 @@ docker compose up --build -d
 - The server sees one service account for every Slack user, so it cannot verify who asked or clicked, or enforce roles.
 - Managers can still look up any employee. Reads are not scoped per user.
 - The bot and MCP server read the same `.env`.
+- The vLLM setup exposes the model server on a public tunnel URL, protected only by its API key.
 - Direct checkout and return endpoints skip approval.
 - No rate limiting, and no refresh-token rotation or blacklist.
 
@@ -482,5 +509,3 @@ docker compose up --build -d
 ├── docker-compose.yml
 └── render.yaml
 ```
-
-
